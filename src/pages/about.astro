@@ -1,0 +1,9 @@
+---
+import AboutTerminal from "../components/about/AboutTerminal.astro";
+import { aboutProfile } from "../data/about-profile";
+import MainGridLayout from "../layouts/MainGridLayout.astro";
+---
+
+<MainGridLayout title={`关于 ${aboutProfile.name}`} description={`${aboutProfile.name} 的交互式个人档案`}>
+	<AboutTerminal />
+</MainGridLayout>

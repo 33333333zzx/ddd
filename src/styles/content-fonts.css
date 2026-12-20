@@ -1,0 +1,58 @@
+@import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
+@import "@fontsource/ma-shan-zheng/400.css";
+@import "@fontsource/long-cang/400.css";
+
+:root {
+  --font-sans: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-ui: var(--font-sans);
+}
+
+[data-site-font="sans"] { --site-font-family: var(--font-sans); }
+[data-site-font="stkaiti"] { --site-font-family: "STKaiti", "华文楷体", "KaiTi", "LXGW WenKai", "Noto Sans SC Variable", serif; }
+[data-site-font="wenkai"] { --site-font-family: "LXGW WenKai", var(--font-sans); }
+[data-site-font="mashanzheng"] { --site-font-family: "Ma Shan Zheng", "LXGW WenKai", var(--font-sans); }
+[data-site-font="longcang"] { --site-font-family: "Long Cang", "LXGW WenKai", var(--font-sans); }
+
+html[data-site-font], .site-font-scope {
+  font-family: var(--site-font-family);
+  --font-handwritten: var(--site-font-family);
+  font-synthesis-weight: none;
+}
+html[data-site-font] body { font-family: var(--site-font-family); }
+html[data-site-font] :where(button, input, select, textarea) { font-family: inherit; }
+body {
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+button, input, textarea, select { font-family: inherit; }
+
+[data-title-font="sans"] { --selected-title-font: var(--font-sans); }
+[data-title-font="stkaiti"] { --selected-title-font: "STKaiti", "华文楷体", "KaiTi", "LXGW WenKai", serif; }
+[data-title-font="wenkai"] { --selected-title-font: "LXGW WenKai", var(--font-sans); }
+[data-title-font="mashanzheng"] { --selected-title-font: "Ma Shan Zheng", "LXGW WenKai", var(--font-sans); }
+[data-title-font="longcang"] { --selected-title-font: "Long Cang", "LXGW WenKai", var(--font-sans); }
+[data-body-font="sans"] { --selected-body-font: var(--font-sans); }
+[data-body-font="stkaiti"] { --selected-body-font: "STKaiti", "华文楷体", "KaiTi", "LXGW WenKai", serif; }
+[data-body-font="wenkai"] { --selected-body-font: "LXGW WenKai", var(--font-sans); }
+[data-body-font="mashanzheng"] { --selected-body-font: "Ma Shan Zheng", "LXGW WenKai", var(--font-sans); }
+[data-body-font="longcang"] { --selected-body-font: "Long Cang", "LXGW WenKai", var(--font-sans); }
+
+.content-title[data-title-font]:not([data-title-font="default"]) {
+  font-family: var(--selected-title-font);
+}
+.content-typography[data-body-font]:not([data-body-font="default"]) {
+  font-family: var(--selected-body-font);
+}
+.content-typography[data-title-font]:not([data-title-font="default"]) :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--selected-title-font);
+}
+.content-title:is([data-title-font="stkaiti"], [data-title-font="wenkai"], [data-title-font="mashanzheng"], [data-title-font="longcang"]),
+.content-typography:is([data-title-font="stkaiti"], [data-title-font="wenkai"], [data-title-font="mashanzheng"], [data-title-font="longcang"]) :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 400;
+  font-synthesis-weight: none;
+}

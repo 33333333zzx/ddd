@@ -1,0 +1,23 @@
+---
+import { getCollection } from "astro:content";
+import { url } from "../../utils/url-utils";
+
+export async function getStaticPaths() {
+	const entries = await getCollection("diary", ({ data }) => !data.draft);
+	return entries.map((entry) => ({ params: { slug: entry.slug }, props: { entry } }));
+}
+
+const { entry } = Astro.props;
+const destination = url(`/diary/#moment-${entry.slug}`);
+---
+
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width" />
+		<meta http-equiv="refresh" content={`0;url=${destination}`} />
+		<title>正在前往个人动态</title>
+	</head>
+	<body><a href={destination}>查看这条动态</a></body>
+</html>

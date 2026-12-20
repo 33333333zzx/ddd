@@ -1,0 +1,80 @@
+---
+// Keep a few stars in the gutters even when the content fills a narrow screen.
+const stars = [
+	[2, 19], [92, 23], [8, 64], [98, 80], [25, 11], [74, 87],
+	[13, 33], [86, 55], [4, 88], [95, 9], [36, 71], [62, 29],
+	[19, 78], [90, 92], [7, 46], [97, 39], [46, 16], [81, 67],
+];
+---
+
+<div class="ambient-background" aria-hidden="true">
+	{stars.map(([x, y], i) => (
+		<span class:list={["mote", { glint: i % 3 === 0 }]}
+			style={`left:${x}%;top:${y}%;animation-duration:${6 + i % 5}s;animation-delay:-${i * 1.7}s`} />
+	))}
+	<span class="meteor west"></span>
+	<span class="meteor east"></span>
+</div>
+
+<style>
+	.ambient-background {
+		position: fixed;
+		inset: 0;
+		z-index: 0;
+		pointer-events: none;
+		overflow: hidden;
+		color: color-mix(in oklab, var(--primary) 80%, var(--deep-text));
+		background:
+			radial-gradient(ellipse at 0% 27%, oklch(.79 .115 var(--hue) / .15), transparent 42%),
+			radial-gradient(ellipse at 100% 73%, oklch(.82 .09 calc(var(--hue) + 38) / .14), transparent 40%);
+	}
+	:global(.dark) .ambient-background {
+		color: var(--primary);
+		opacity: .72;
+	}
+	.mote {
+		position: absolute;
+		width: 4px;
+		height: 4px;
+		border-radius: 50%;
+		background: currentColor;
+		opacity: .45;
+		box-shadow: 12px -7px 0 -1px currentColor;
+		animation: drift ease-in-out infinite alternate;
+	}
+	.glint {
+		width: 12px;
+		height: 12px;
+		clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+	}
+	@keyframes drift {
+		from { transform: translate(-7px, -16px) scale(.88); opacity: .28; }
+		to { transform: translate(9px, 18px) scale(1.08); opacity: .82; }
+	}
+	.meteor {
+		position: absolute;
+		width: clamp(56px, 7vw, 100px);
+		height: 2px;
+		border-radius: 100%;
+		background: linear-gradient(to right, currentColor, transparent);
+		opacity: 0;
+		animation: shooting-star 16s linear infinite;
+	}
+	.west { left: 13%; top: 32%; animation-delay: -14s; }
+	.east { right: 1%; top: 13%; animation-delay: -6s; }
+	@keyframes shooting-star {
+		0% { transform: rotate(-32deg) translateX(0); opacity: 0; }
+		2% { opacity: .82; }
+		10%, 100% { transform: rotate(-32deg) translateX(-160px); opacity: 0; }
+	}
+	@media (max-width: 768px), (pointer: coarse) {
+		.mote:nth-child(n+9), .west { display: none; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.mote { animation: none; }
+		.meteor { display: none; }
+	}
+	@media print {
+		.ambient-background { display: none; }
+	}
+</style>

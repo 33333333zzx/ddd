@@ -1,0 +1,208 @@
+---
+import guestbookSource from "../data/guestbook.md?raw";
+import { profileConfig } from "../config";
+import { parseGuestbook } from "../utils/guestbook";
+import { url } from "../utils/url-utils";
+
+const guestbook = parseGuestbook(guestbookSource);
+const commentOrigin = guestbook.envId ? new URL(guestbook.envId, Astro.url).origin : "";
+---
+
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width" />
+		<meta name="robots" content="noindex,nofollow" />
+		<title>动态评论</title>
+		{commentOrigin && <link rel="preconnect" href={commentOrigin} crossorigin />}
+		<link rel="preload" as="script" href={url("/vendor/twikoo-2.0.17.min.js")} />
+		<style is:inline>
+			:root { --moment-primary: #db77a4; --moment-text: #333943; --moment-card: #fff; color-scheme: light; }
+			astro-dev-toolbar { display: none !important; }
+			body { display: flow-root; }
+			html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; color: var(--moment-text); font-family: "Noto Sans SC", sans-serif; }
+			.twikoo { font-size: 14px; }
+			.twikoo .tk-comments > .tk-submit { display: none !important; margin: 0 !important; }
+			.is-open .twikoo .tk-comments > .tk-submit { display: block !important; margin: .2rem 0 .75rem !important; padding: .8rem; border: 1px solid color-mix(in srgb, var(--moment-text) 14%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--moment-card) 72%, transparent); }
+			.twikoo .tk-comments-container { min-height: 0 !important; margin: 0 !important; }
+			.twikoo .tk-comments-title, .twikoo .tk-comments-search, .twikoo .tk-comments-no, .twikoo .tk-footer, .twikoo .tk-extras { display: none !important; }
+			#moment-twikoo .tk-comments-container:has(.tk-comment) { padding: 5px 10px; border-radius: 4px; background: color-mix(in srgb, var(--moment-text) 5%, var(--moment-card)); }
+			#moment-twikoo .tk-comment { margin: 0; padding: 2px 0; }
+			#moment-twikoo .tk-comment > .tk-avatar, #moment-twikoo .tk-time { display: none; }
+			#moment-twikoo .tk-comment > .tk-main { display: block; position: relative; min-width: 0; margin: 0; line-height: 24px; }
+			#moment-twikoo .tk-main > .tk-row, #moment-twikoo .tk-meta, #moment-twikoo .tk-content { display: inline; margin: 0; font-size: 14px; line-height: inherit; }
+			#moment-twikoo .tk-content p:only-child, #moment-twikoo .tk-content p:first-child { display: inline; margin: 0; }
+			#moment-twikoo .tk-content p:has(> a[href*="/owner-proof/"]:only-child) { display: none; }
+			#moment-twikoo .tk-meta::after { content: "："; }
+			#moment-twikoo .tk-main:has(> .tk-content .tk-ruser) > .tk-row .tk-meta::after { content: " "; }
+			#moment-twikoo .tk-nick, #moment-twikoo .tk-ruser { color: var(--moment-name, #49658e); font-weight: 600; font-size: 14px; }
+			#moment-twikoo .tk-action { float: right; opacity: .65; margin-left: 5px; }
+			#moment-twikoo .tk-action-link { font-size: 12px; }
+			#moment-twikoo .tk-replies { margin: 0; }
+			#moment-twikoo .tk-content img { max-width: 100%; vertical-align: middle; }
+			#moment-twikoo .tk-content img.vemoji { max-height: 32px; }
+			.twikoo .tk-avatar { width: 2rem; height: 2rem; flex: 0 0 2rem; overflow: hidden; border-radius: 4px; }
+			.twikoo .tk-avatar img { width: 100%; height: 100%; object-fit: cover; }
+			.owner-pending .twikoo .tk-comment .tk-avatar > * { visibility: hidden !important; }
+			.twikoo .tk-nick, .twikoo .tk-action-link:hover, .twikoo .tk-submit-action-icon:hover { color: var(--moment-primary); }
+			.twikoo .tk-tag-green, .twikoo a[href*="/owner-proof/"] { display: none !important; }
+			.twikoo .moment-owner-badge { display: inline-flex; align-items: center; margin-left: .4rem; padding: .1rem .35rem; border-radius: 3px; color: #fff; background: var(--moment-primary); font-size: .65rem; font-weight: 700; }
+			.is-owner .twikoo .tk-submit .tk-avatar { position: relative; overflow: visible; background: var(--owner-avatar) center / cover no-repeat !important; }
+			.is-owner .twikoo .tk-submit .tk-avatar::after { content: ""; position: absolute; inset: -13%; z-index: 2; pointer-events: none; background: var(--owner-avatar-frame) center / contain no-repeat; transform: translate(var(--owner-avatar-frame-x, 0%), var(--owner-avatar-frame-y, 0%)) scale(var(--owner-avatar-frame-scale, 1)); transform-origin: center; }
+			.is-owner .twikoo .tk-submit .tk-avatar > * { visibility: hidden !important; }
+			.twikoo .moment-adopt-owner { margin-left: .4rem; padding: .1rem .3rem; border: 0; color: var(--moment-primary); background: transparent; font-size: .68rem; cursor: pointer; }
+			.twikoo .tk-input__inner, .twikoo .tk-textarea { background: transparent; color: var(--moment-text); }
+			.twikoo .OwO.OwO-open .OwO-body { display: flex; flex-direction: column-reverse; max-width: min(500px, 100%); }
+			.twikoo .OwO .OwO-body .OwO-items { box-sizing: border-box; width: 100%; max-height: 250px !important; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+			.twikoo .OwO .OwO-body .OwO-bar { border-top: 0; border-bottom: 1px solid #9093994f; }
+			#comment-error { margin: .5rem 0; color: var(--moment-text); font-size: .78rem; }
+		</style>
+	</head>
+	<body class="owner-pending" data-env-id={guestbook.envId} data-client-url={url("/vendor/twikoo-2.0.17.min.js")} data-owner-name={profileConfig.name} data-owner-avatar={url(profileConfig.avatar || "/images/avatar.svg")} data-owner-avatar-frame={profileConfig.avatarFrame ? url(profileConfig.avatarFrame) : ""} data-owner-avatar-frame-scale={profileConfig.avatarFrameScale ?? 1} data-owner-avatar-frame-x={`${profileConfig.avatarFrameX ?? 0}%`} data-owner-avatar-frame-y={`${profileConfig.avatarFrameY ?? 0}%`}>
+		<div id="moment-twikoo"></div>
+		<p id="comment-error" hidden>评论加载失败，请稍后刷新重试。</p>
+		<script>
+			type TwikooSubmit = { nick: string; mail: string; comment: string; markdown: string };
+			type TwikooInit = (options: { envId: string; el: string; path: string; lang: string; showAdminEntry: boolean; onSubmit: (comment: TwikooSubmit) => Promise<void>; onCommentLoaded: () => void }) => Promise<unknown> | unknown;
+			type TwikooClient = TwikooInit | { init?: TwikooInit; default?: TwikooInit };
+			const slug = new URLSearchParams(location.search).get("slug") || "";
+			let commentsReady = false;
+			const ownerName = document.body.dataset.ownerName || "站长";
+			const ownerAvatar = document.body.dataset.ownerAvatar || "";
+			document.body.style.setProperty("--owner-avatar-frame", `url("${document.body.dataset.ownerAvatarFrame || ""}")`);
+			document.body.style.setProperty("--owner-avatar-frame-scale", document.body.dataset.ownerAvatarFrameScale || "1");
+			document.body.style.setProperty("--owner-avatar-frame-x", document.body.dataset.ownerAvatarFrameX || "0%");
+			document.body.style.setProperty("--owner-avatar-frame-y", document.body.dataset.ownerAvatarFrameY || "0%");
+			let ownerEmail = "";
+			const ownerEndpoint = `/api/moments/${encodeURIComponent(slug)}/owner`;
+			const fetchOwnerIds = async (): Promise<Set<string> | null> => {
+				try {
+					const response = await fetch(ownerEndpoint, { credentials: "same-origin" });
+					if (!response.ok) return null;
+					const { ids } = await response.json() as { ids: string[] };
+					return new Set(ids);
+				} catch { return null; }
+			};
+			let ownerIdsPromise = fetchOwnerIds();
+			const sessionPromise = fetch("/api/admin/session", { credentials: "same-origin" })
+				.then((response) => response.json() as Promise<{ authenticated?: boolean; user?: { email?: string } }>).catch(() => null);
+			const syncOwnerComments = async () => {
+				const container = document.querySelector<HTMLElement>("#moment-twikoo");
+				if (!container) return;
+				let claimed = false;
+				if (ownerEmail) {
+					for (const link of container.querySelectorAll<HTMLAnchorElement>('a[href*="/owner-proof/"]')) {
+						const token = new URL(link.href).pathname.match(/^\/owner-proof\/([a-f0-9-]{36})\/?$/i)?.[1];
+						const commentId = link.closest<HTMLElement>(".tk-comment[id]")?.id;
+						if (!token || !commentId || link.dataset.claimed) continue;
+						const claim = await fetch(ownerEndpoint, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", token, commentId }) }).catch(() => null);
+						if (claim?.ok) { link.dataset.claimed = "true"; claimed = true; }
+					}
+				}
+				if (claimed) ownerIdsPromise = fetchOwnerIds();
+				const verified = await ownerIdsPromise;
+				if (!verified) { document.body.classList.remove("owner-pending"); return; }
+				container.querySelectorAll(".moment-owner-badge").forEach((badge) => badge.remove());
+				container.querySelectorAll(".moment-adopt-owner").forEach((button) => button.remove());
+				container.querySelectorAll<HTMLElement>(".tk-comment[id]").forEach((comment) => {
+					const nick = comment.querySelector<HTMLElement>(".tk-nick");
+					if (!verified.has(comment.id)) {
+						if (ownerEmail && nick?.textContent?.trim() === ownerName) {
+							const adopt = document.createElement("button");
+							adopt.type = "button";
+							adopt.className = "moment-adopt-owner";
+							adopt.textContent = "认证旧回复";
+							adopt.title = "仅认领你本人发表的回复";
+							adopt.addEventListener("click", async () => {
+								adopt.disabled = true;
+								const result = await fetch(ownerEndpoint, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "adopt", commentId: comment.id }) }).catch(() => null);
+								if (result?.ok) { ownerIdsPromise = fetchOwnerIds(); void syncOwnerComments(); }
+								else { adopt.disabled = false; adopt.title = "认证失败，请稍后重试"; }
+							});
+							nick.after(adopt);
+						}
+						return;
+					}
+					if (nick) {
+						nick.textContent = ownerName;
+						const badge = document.createElement("span");
+						badge.className = "moment-owner-badge";
+						badge.textContent = "博主";
+						nick.after(badge);
+					}
+					const avatar = comment.querySelector<HTMLElement>(".tk-avatar");
+					if (avatar) {
+						const image = document.createElement("img");
+						image.src = ownerAvatar;
+						image.alt = ownerName;
+						avatar.replaceChildren(image);
+					}
+				});
+				document.body.classList.remove("owner-pending");
+			};
+			const reportHeight = () => {
+				// Measure the body, not the iframe viewport, so closing the editor can shrink it.
+				let height = Math.ceil(document.body.getBoundingClientRect().height);
+				for (const panel of document.querySelectorAll(".OwO-open .OwO-body")) {
+					height = Math.max(height, Math.ceil(panel.getBoundingClientRect().bottom) + 8);
+				}
+				window.parent.postMessage({ type: "moment-height", slug, height, ready: commentsReady }, location.origin);
+			};
+			window.addEventListener("message", (event) => {
+				if (event.origin !== location.origin || event.data?.type !== "moment-state") return;
+				document.body.classList.toggle("is-open", event.data.open === true);
+				const theme = event.data.theme;
+				if (theme) {
+					for (const [name, value] of [["--moment-primary", theme.primary], ["--moment-text", theme.text], ["--moment-card", theme.card], ["--moment-name", theme.name]]) {
+						if (typeof value === "string" && value.trim()) document.documentElement.style.setProperty(name, value.trim());
+					}
+				}
+				requestAnimationFrame(reportHeight);
+			});
+			if (/^[\p{L}\p{N}._-]{1,160}$/u.test(slug)) {
+				const script = document.createElement("script");
+				script.src = document.body.dataset.clientUrl || "";
+			script.onload = async () => {
+					try {
+						const session = await sessionPromise;
+						if (session?.authenticated && session.user?.email) {
+							ownerEmail = session.user.email;
+							document.body.classList.add("is-owner");
+							document.body.style.setProperty("--owner-avatar", `url("${ownerAvatar}")`);
+							document.body.style.setProperty("--owner-avatar-frame", `url("${document.body.dataset.ownerAvatarFrame || ""}")`);
+							try { const saved = JSON.parse(localStorage.getItem("twikoo") || "{}"); localStorage.setItem("twikoo", JSON.stringify({ ...saved, nick: ownerName, mail: ownerEmail })); } catch { /* Storage may be disabled. */ }
+						}
+						const client = (window as unknown as { twikoo?: TwikooClient }).twikoo;
+						const init = typeof client === "function" ? client : client?.init ?? client?.default;
+						if (!init) throw new Error("Twikoo unavailable");
+						await init({ envId: document.body.dataset.envId || "", el: "#moment-twikoo", path: `/diary/${slug}/`, lang: "zh-CN", showAdminEntry: false,
+							onSubmit: async (comment) => {
+								if (!ownerEmail) return;
+								const response = await fetch(ownerEndpoint, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "issue" }) });
+								const data = await response.json() as { token?: string; email?: string; error?: string };
+								if (!response.ok || !data.token || !data.email) throw new Error(data.error || "站长身份认证失败。");
+								const marker = `${location.origin}/owner-proof/${data.token}`;
+								comment.nick = ownerName;
+								comment.mail = data.email;
+								comment.markdown += `\n\n[\u2060](${marker})`;
+								comment.comment += `<p><a href="${marker}">&#8288;</a></p>`;
+							},
+							onCommentLoaded: () => { document.body.classList.add("owner-pending"); requestAnimationFrame(() => { void syncOwnerComments(); }); },
+						});
+						const content = document.querySelector("#moment-twikoo");
+						if (content) {
+							new ResizeObserver(reportHeight).observe(document.body);
+							new MutationObserver(() => requestAnimationFrame(reportHeight)).observe(content, { subtree: true, attributes: true, attributeFilter: ["class"] });
+						}
+						void syncOwnerComments();
+						commentsReady = true;
+						reportHeight();
+					} catch { commentsReady = true; document.body.classList.remove("owner-pending"); document.querySelector<HTMLElement>("#comment-error")?.removeAttribute("hidden"); reportHeight(); }
+				};
+			script.onerror = () => { commentsReady = true; document.body.classList.remove("owner-pending"); document.querySelector<HTMLElement>("#comment-error")?.removeAttribute("hidden"); reportHeight(); };
+				document.head.append(script);
+			}
+		</script>
+	</body>
+</html>

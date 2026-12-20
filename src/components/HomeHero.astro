@@ -1,0 +1,262 @@
+---
+import { Icon } from "astro-icon/components";
+import sharp from "sharp";
+import homeBackgroundConfig from "../data/home-backgrounds.json";
+import { parseHomeBackgrounds } from "../utils/home-backgrounds";
+
+const coverSlides = parseHomeBackgrounds(homeBackgroundConfig);
+const coverThumbnails = await Promise.all(coverSlides.map(async (slide) => {
+	if (/^https?:\/\//i.test(slide.src)) return slide.src;
+	const bytes = await sharp(`public${slide.src}`).resize({ width: 180 }).webp({ quality: 68 }).toBuffer();
+	return `data:image/webp;base64,${bytes.toString("base64")}`;
+}));
+const coverParticles = Array.from({ length: 10 }, (_, index) => ({
+	x: (index * 43 + 17) % 100,
+	drift: (index * 31) % 22 - 11,
+	delay: -((index * 17) % 19),
+	duration: 12 + (index % 7) * 2,
+	size: 4 + (index % 4) * 2,
+}));
+
+---
+
+<div class="home-hero">
+	<section class="home-cover" aria-label="首页背景">
+		<home-cover-carousel class="home-cover-carousel" role="group" aria-label="首页背景轮播">
+			<div class="home-cover-slides">
+				{coverSlides.map((slide, index) => <div class:list={["home-cover-slide", { "is-active": index === 0 }]} data-cover-slide data-thumbnail-src={coverThumbnails[index]} aria-hidden="true" style={`--desktop-x:${slide.desktopX}%;--mobile-x:${slide.mobileX}%`}>
+					<img src={index === 0 ? slide.src : undefined} data-src={index === 0 ? undefined : slide.src} alt="" fetchpriority={index === 0 ? "high" : undefined} decoding="async" />
+				</div>)}
+			</div>
+			<div class="home-cover-controls" aria-label="切换背景图片">
+				<button type="button" class="home-cover-control" data-cover-previous aria-label="上一张背景图" title="上一张背景图"><Icon name="material-symbols:chevron-left-rounded" /></button>
+				<button type="button" class="home-cover-control" data-cover-next aria-label="下一张背景图" title="下一张背景图"><Icon name="material-symbols:chevron-right-rounded" /></button>
+				<div class="home-cover-thumbnails">
+					{coverSlides.slice(0, 4).map((slide, index) => <button type="button" class="home-cover-thumbnail" data-cover-thumb={index} data-cover-index={index} aria-label={`查看第 ${index + 1} 张背景图`} aria-current={index === 0 ? "true" : undefined} title={`第 ${index + 1} 张背景图`}>
+						<img src={coverThumbnails[index]} alt="" decoding="async" style={`object-position:${slide.desktopX}% center`} />
+						<span class="home-cover-thumbnail-number">{String(index + 1).padStart(2, "0")}</span>
+					</button>)}
+				</div>
+			</div>
+		</home-cover-carousel>
+		<div class="home-cover-particles" aria-hidden="true">
+			{coverParticles.map((particle, index) => <span class:list={["cover-particle", { "is-petal": index % 3 === 0 }]} style={`--x:${particle.x}%;--drift:${particle.drift}vw;--delay:${particle.delay}s;--duration:${particle.duration}s;--size:${particle.size}px`}></span>)}
+		</div>
+		<div class="home-wave" aria-hidden="true">
+			{["back", "middle", "front"].map(layer =>
+				<svg class={`wave-${layer}`} viewBox="0 0 1440 120" preserveAspectRatio="none">
+					<path d="M0 56 Q180 -12 360 56 T720 56 T1080 56 T1440 56 V120 H0 Z" />
+				</svg>
+			)}
+	</div>
+	</section>
+</div>
+
+<script>
+	class HomeCoverCarousel extends HTMLElement {
+		private slides: HTMLElement[] = [];
+		private thumbnails: HTMLButtonElement[] = [];
+		private currentIndex = 0;
+		private requestId = 0;
+		private timer = 0;
+		private observer = new IntersectionObserver(([entry]) => {
+			if (this.isConnected) this.classList.toggle("in-view", entry.isIntersecting);
+		});
+		private motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+		connectedCallback() {
+			this.slides = [...this.querySelectorAll<HTMLElement>("[data-cover-slide]")];
+			this.thumbnails = [...this.querySelectorAll<HTMLButtonElement>("[data-cover-thumb]")];
+			this.observer.observe(this);
+			this.show(0);
+			this.addEventListener("click", this.handleClick);
+			document.addEventListener("visibilitychange", this.resume);
+			this.motionPreference.addEventListener("change", this.resume);
+			this.resume();
+			const firstImage = this.slides[0]?.querySelector("img");
+			firstImage?.decode().then(() => { if (this.isConnected) void this.preloadSlide(1); }).catch(() => {});
+		}
+
+		disconnectedCallback() {
+			this.observer.disconnect();
+			this.pause();
+			this.removeEventListener("click", this.handleClick);
+			document.removeEventListener("visibilitychange", this.resume);
+			this.motionPreference.removeEventListener("change", this.resume);
+		}
+
+		private handleClick = (event: MouseEvent) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const thumbnail = target.closest<HTMLButtonElement>("[data-cover-thumb]");
+			if (thumbnail) this.show(Number(thumbnail.dataset.coverIndex));
+			else if (target.closest("[data-cover-previous]")) this.show(this.currentIndex - 1);
+			else if (target.closest("[data-cover-next]")) this.show(this.currentIndex + 1);
+			else return;
+			this.resume();
+		};
+
+		private async preloadSlide(index: number) {
+			const image = this.slides[index % this.slides.length]?.querySelector("img");
+			if (!image) return;
+			if (image.dataset.src) {
+				image.src = image.dataset.src;
+				delete image.dataset.src;
+			}
+			try { await image.decode(); } catch { /* Keep the current slide visible if loading fails. */ }
+		}
+
+		private async show(index: number) {
+			if (!this.slides.length) return;
+			const nextIndex = (index + this.slides.length) % this.slides.length;
+			const requestId = ++this.requestId;
+			if (nextIndex !== this.currentIndex) {
+				const image = this.slides[nextIndex].querySelector("img");
+				if (!image) return;
+				if (image.dataset.src) {
+					image.src = image.dataset.src;
+					delete image.dataset.src;
+				}
+				try { await image.decode(); } catch { return; }
+				if (requestId !== this.requestId || !this.isConnected) return;
+			}
+			this.currentIndex = nextIndex;
+			this.slides.forEach((slide, slideIndex) => slide.classList.toggle("is-active", slideIndex === this.currentIndex));
+			if (nextIndex !== 0) void this.preloadSlide(this.currentIndex + 1);
+			const pageStart = Math.floor(this.currentIndex / this.thumbnails.length) * this.thumbnails.length;
+			this.thumbnails.forEach((thumbnail, slot) => {
+				const slideIndex = (pageStart + slot) % this.slides.length;
+				const slide = this.slides[slideIndex];
+				const image = thumbnail.querySelector("img");
+				if (image) {
+					if (image.src !== slide.dataset.thumbnailSrc) image.src = slide.dataset.thumbnailSrc || "";
+					image.style.objectPosition = `${slide.style.getPropertyValue("--desktop-x")} center`;
+				}
+				thumbnail.dataset.coverIndex = String(slideIndex);
+				thumbnail.setAttribute("aria-label", `查看第 ${slideIndex + 1} 张背景图`);
+				thumbnail.title = `第 ${slideIndex + 1} 张背景图`;
+				thumbnail.querySelector<HTMLElement>(".home-cover-thumbnail-number")!.textContent = String(slideIndex + 1).padStart(2, "0");
+				if (slideIndex === this.currentIndex) thumbnail.setAttribute("aria-current", "true");
+				else thumbnail.removeAttribute("aria-current");
+			});
+		}
+
+		private pause = () => {
+			window.clearInterval(this.timer);
+			this.timer = 0;
+		};
+
+		private resume = () => {
+			this.pause();
+			if (this.slides.length < 2 || document.hidden || this.motionPreference.matches) return;
+			this.timer = window.setInterval(() => this.show(this.currentIndex + 1), 10000);
+		};
+	}
+
+	if (!customElements.get("home-cover-carousel")) customElements.define("home-cover-carousel", HomeCoverCarousel);
+
+</script>
+
+<style>
+	:global(body:has(home-cover-carousel.in-view) #hoshi-pet) { visibility:hidden; }
+	.home-hero {
+		position: relative;
+		width: 100vw;
+		margin-left: calc(50% - 50vw);
+		overflow: clip;
+		color: var(--deep-text);
+	}
+	:global(html:has(.home-hero)) { scroll-behavior: smooth; }
+
+	.home-cover {
+		position: relative;
+		isolation: isolate;
+		height: clamp(22rem, 68svh, 48rem);
+		overflow: hidden;
+		background: #17375d;
+		color: white;
+	}
+	.home-cover-carousel, .home-cover-slides, .home-cover-slide, .home-cover-slide img {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+		.home-cover-slide {
+		opacity: 0;
+		transition: opacity 1400ms ease-in-out;
+	}
+	.home-cover-slide.is-active { opacity: 1; z-index: 1; }
+	.home-cover-slide img {
+		object-fit: cover;
+		object-position: var(--desktop-x) 46%;
+	}
+	.home-cover-slide.is-active img { animation: cover-breathe 7s ease-out both; }
+	@keyframes cover-breathe {
+		from { transform: scale(1); }
+		to { transform: scale(1.045); }
+	}
+	.home-cover::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		pointer-events: none;
+		background: linear-gradient(transparent 70%, #13132830);
+	}
+	.home-wave { position:absolute; inset:auto 0 -1px; height:7rem; pointer-events:none; z-index:2; overflow:hidden; }
+	.home-wave svg { position:absolute; bottom:0; width:200%; max-width:none; height:69%; fill:var(--page-bg); animation:wave-flow 12s linear infinite; }
+	.home-wave .wave-back { height:100%; opacity:.38; animation:wave-flow 17s linear -5s infinite reverse; }
+	.home-wave .wave-middle { height:85%; opacity:.6; animation:wave-flow 9s linear -4s infinite; }
+	@keyframes wave-flow { to { transform:translateX(-50%); } }
+	.home-cover-controls {
+		position: absolute;
+		z-index: 3;
+		right: max(3rem, calc((100vw - 86rem) / 2));
+		bottom: 6.5rem;
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+	}
+	.home-cover-control { display: grid; place-items: center; flex: 0 0 auto; width: 2.25rem; height: 2.25rem; margin-bottom: 0.25rem; border: 1px solid rgb(255 255 255 / 55%); border-radius: 50%; color: white; background: rgb(8 29 58 / 38%); backdrop-filter: blur(8px); cursor: pointer; }
+	.home-cover-control:hover, .home-cover-control:focus-visible { background: rgb(255 255 255 / 20%); }
+	.home-cover-control :global(svg) { width: 1.35rem; height: 1.35rem; }
+	.home-cover-thumbnails { display: flex; gap: 0.7rem; }
+	.home-cover-thumbnail { position: relative; flex: 0 0 auto; width: 5rem; aspect-ratio: 1.5; padding: 0; overflow: hidden; border: 2px solid rgb(255 255 255 / 65%); border-radius: 6px; background: #34435f; box-shadow: 0 0.8rem 2rem rgb(7 11 30 / 32%); cursor: pointer; transition: transform 300ms ease, border-color 300ms ease, box-shadow 300ms ease; }
+	.home-cover-thumbnail:hover, .home-cover-thumbnail:focus-visible { transform: translateY(-7px); }
+	.home-cover-thumbnail[aria-current="true"] { border-color: #fff; box-shadow: 0 0 0 2px #ffcada, 0 1rem 2.2rem rgb(7 11 30 / 45%); transform: translateY(-0.65rem); }
+	.home-cover-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
+	.home-cover-thumbnail-number { position: absolute; right: 0; bottom: 0; left: 0; padding: 0.4rem 0.5rem; color: white; background: linear-gradient(transparent, rgb(9 15 30 / 70%)); font: 700 0.7rem var(--font-ui); text-align: left; }
+	.home-cover-particles { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+	.cover-particle {
+		position: absolute;
+		top: -8%;
+		left: var(--x);
+		width: var(--size);
+		height: var(--size);
+		border-radius: 50%;
+		background: rgb(255 255 255 / 68%);
+		box-shadow: 0 0 0.6rem rgb(255 255 255 / 35%);
+		animation: cover-fall var(--duration) linear var(--delay) infinite;
+	}
+	.cover-particle.is-petal { width: calc(var(--size) * 1.5); height: var(--size); border-radius: 80% 5% 80% 5%; background: rgb(255 211 235 / 76%); box-shadow: none; }
+	@keyframes cover-fall {
+		from { transform: translate3d(0, -5vh, 0) rotate(0deg); opacity: 0; }
+		10% { opacity: 0.85; }
+		90% { opacity: 0.85; }
+		to { transform: translate3d(var(--drift), 115vh, 0) rotate(260deg); opacity: 0; }
+	}
+	@media(max-width:767px) {
+		.home-cover { height:65svh; min-height:21rem; }
+		.home-cover-slide img { object-position:var(--mobile-x) center; }
+		.home-cover-controls { right:5%; bottom:4.6rem; gap:.35rem; }
+		.home-cover-thumbnails { gap:.35rem; }
+		.home-cover-thumbnail { width:min(14vw,4rem); }
+		.home-wave { height:4.4rem; }
+	}
+	@media(prefers-reduced-motion:reduce) {
+		.home-wave svg[class],.home-cover-slide.is-active img { animation:none; }
+		.home-cover-particles { display:none; }
+		.home-cover-slide { transition:none; }
+	}
+</style>

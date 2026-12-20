@@ -1,0 +1,23 @@
+---
+import { Icon } from "astro-icon/components";
+import { bootTiming } from "../../scripts/site-boot";
+import "../../styles/site-boot.css";
+---
+
+<div class="about-boot" data-boot hidden aria-label="个人终端启动中"
+	style={`--boot-fade: ${bootTiming.fade}ms`}>
+	<div class="about-boot-top"><Icon name="material-symbols:terminal-rounded" /> ABOUT / WORKSPACE</div>
+	<div class="about-boot-content">
+		<div class="about-boot-mark" aria-hidden="true"><Icon name="material-symbols:terminal-rounded" /></div>
+		<h1>Starting workspace<span>.</span></h1>
+		<div class="about-boot-readout">
+			<span data-boot-stage>INITIALIZING</span>
+			<span data-boot-percent aria-hidden="true">00%</span>
+		</div>
+		<div class="about-glass-track" data-boot-progress role="progressbar" aria-label="启动进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+			<div class="about-glass-fill"></div>
+			<div class="about-glass-knob" aria-hidden="true"></div>
+		</div>
+		<p class="about-boot-log"><span aria-hidden="true">›</span> <span data-boot-log>正在初始化工作台…</span></p>
+	</div>
+</div>

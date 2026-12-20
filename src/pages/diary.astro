@@ -1,0 +1,11 @@
+---
+import { getCollection } from "astro:content";
+import MomentsFeed from "../components/MomentsFeed.astro";
+import MainGridLayout from "../layouts/MainGridLayout.astro";
+
+const entries = await getCollection("diary", ({ data }) => !data.draft && data.hidden !== true);
+---
+
+<MainGridLayout title="个人动态" description="记录生活里的小事和此刻的心情。">
+    <MomentsFeed entries={entries} />
+</MainGridLayout>

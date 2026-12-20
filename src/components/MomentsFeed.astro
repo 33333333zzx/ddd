@@ -1,0 +1,268 @@
+---
+import type { CollectionEntry } from "astro:content";
+import { Icon } from "astro-icon/components";
+import { profileConfig } from "../config";
+import homeBackgrounds from "../data/home-backgrounds.json";
+import { url } from "../utils/url-utils";
+import AvatarWithFrame from "./misc/AvatarWithFrame.astro";
+
+interface Props { entries: CollectionEntry<"diary">[] }
+const entries = [...Astro.props.entries].sort((a, b) => b.data.date.getTime() - a.data.date.getTime() || (b.data.createdAt?.getTime() || 0) - (a.data.createdAt?.getTime() || 0));
+const moments = await Promise.all(entries.map(async (entry) => {
+	const { Content } = await entry.render();
+	return {
+		entry,
+		Content,
+		images: entry.data.images.length ? entry.data.images : entry.data.cover ? [entry.data.cover] : [],
+		date: new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" }).format(entry.data.date),
+	};
+}));
+---
+
+<section class="moments-page" aria-labelledby="moments-title">
+	<header class="moments-cover" style={`--moments-cover: url('${homeBackgrounds.images[0]?.src || profileConfig.avatar}')`}>
+		<AvatarWithFrame src={profileConfig.avatar} frame={profileConfig.avatarFrame} frameScale={profileConfig.avatarFrameScale} frameX={profileConfig.avatarFrameX} frameY={profileConfig.avatarFrameY} alt="" class="moments-cover-avatar" />
+	</header>
+	<div class="moments-profile">
+		<h1 id="moments-title">{profileConfig.name}</h1>
+		<p>生活、学习、音乐与灵感。</p>
+	</div>
+	<div class="moments-list">
+		{moments.length ? moments.map(({ entry, Content, images, date }, index) => (
+			<article class="moment" id={`moment-${entry.slug}`} data-moment={entry.slug}>
+				<AvatarWithFrame src={profileConfig.avatar} frame={profileConfig.avatarFrame} frameScale={profileConfig.avatarFrameScale} frameX={profileConfig.avatarFrameX} frameY={profileConfig.avatarFrameY} alt="" class="moment-avatar" />
+				<div class="moment-main">
+					<h2>{profileConfig.name}</h2>
+					<div class="moment-body"><Content /></div>
+					{images.length > 0 && <div class:list={["moment-images", `moment-images-${Math.min(images.length, 9)}`]}>
+						{images.map((src, imageIndex) => <button type="button" class="moment-image" data-image-src={src} data-image-alt={`${profileConfig.name}的动态图片 ${imageIndex + 1}`} aria-label={`查看第 ${imageIndex + 1} 张图片`}><img src={src} alt={`${profileConfig.name}的动态图片 ${imageIndex + 1}`} loading="lazy" /></button>)}
+					</div>}
+					<div class="moment-actions"><time datetime={entry.data.date.toISOString()}>{date}</time>
+						<details name="moment-options">
+							<summary aria-label="点赞和评论" title="点赞和评论"><Icon name="material-symbols:more-horiz" /></summary>
+							<div><button type="button" class="moment-action" data-like aria-pressed="false" aria-label="点赞" disabled><Icon name="material-symbols:favorite-outline-rounded" /><span>赞</span></button><button type="button" class="moment-action" data-comment-toggle aria-expanded="false" aria-controls={`moment-comments-${index}`}><Icon name="material-symbols:chat-bubble-outline-rounded" /><span>评论</span></button></div>
+						</details>
+					</div>
+					<div class="moment-like-line" data-like-line hidden><Icon name="material-symbols:favorite-rounded" /><span data-like-names></span></div>
+					<div id={`moment-comments-${index}`} class="moment-comment-widget">
+						<iframe class="moment-comment-frame" data-comment-frame={entry.slug} data-src={url(`/moment-comments/?slug=${encodeURIComponent(entry.slug)}`)} title={`${profileConfig.name}的动态评论`}></iframe>
+					</div>
+				</div>
+			</article>
+		)) : <p class="moments-empty">还没有动态。</p>}
+	</div>
+	<dialog class="moment-identity-dialog" aria-labelledby="moment-identity-title"><form method="dialog" data-identity-form><h2 id="moment-identity-title">留下你的名字</h2><label>昵称<input name="name" maxlength="24" autocomplete="nickname" required /></label><label>邮箱<input name="email" type="email" autocomplete="email" required /></label><p data-identity-error role="alert" hidden></p><div><button type="button" data-cancel-identity>取消</button><button type="submit">点赞</button></div></form></dialog>
+	<dialog class="moment-lightbox" aria-label="查看动态图片"><button type="button" data-close-image aria-label="关闭图片"><Icon name="material-symbols:close-rounded" /></button><img alt="" /></dialog>
+</section>
+
+<script>
+	type Likes = { names: string[]; count: number; liked: boolean; error?: string; identityRequired?: boolean };
+	const updateLikes = (moment: HTMLElement, likes: Likes) => {
+		const button = moment.querySelector<HTMLButtonElement>("[data-like]");
+		const line = moment.querySelector<HTMLElement>("[data-like-line]");
+		const names = moment.querySelector<HTMLElement>("[data-like-names]");
+		if (button) { button.disabled = false; button.setAttribute("aria-pressed", String(likes.liked)); button.title = likes.liked ? "取消点赞" : "点赞"; }
+		if (line) line.hidden = !likes.count;
+		if (names) names.textContent = likes.names.join("、") + (likes.count > likes.names.length ? ` 等 ${likes.count} 人` : "");
+	};
+	const changeLike = async (moment: HTMLElement, identity?: { name: string; email: string }) => {
+		const slug = moment.dataset.moment;
+		const button = moment.querySelector<HTMLButtonElement>("[data-like]");
+		if (!slug || !button) return { error: "动态不存在。" } as Likes;
+		button.disabled = true;
+		try {
+			const response = await fetch(`/api/moments/${encodeURIComponent(slug)}/likes`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(identity || {}) });
+			const data = await response.json() as Likes;
+			if (response.ok) updateLikes(moment, data);
+			else button.disabled = false;
+			return data;
+		} catch {
+			button.disabled = false;
+			return { error: "点赞暂时不可用。" } as Likes;
+		}
+	};
+	const sendFrameState = (frame: HTMLIFrameElement) => {
+		const style = getComputedStyle(document.documentElement);
+		frame.contentWindow?.postMessage({ type: "moment-state", open: frame.closest(".moment-comment-widget")?.classList.contains("is-open"), theme: {
+			name: getComputedStyle(frame).getPropertyValue("--name-color"),
+			primary: style.getPropertyValue("--primary"), text: style.getPropertyValue("--deep-text"), card: style.getPropertyValue("--card-bg"),
+		} }, location.origin);
+	};
+	let themeObserver: MutationObserver | undefined;
+	let commentObserver: IntersectionObserver | undefined;
+	const loadFrame = (frame: HTMLIFrameElement) => {
+		if (frame.src || !frame.dataset.src) return;
+		const widget = frame.closest<HTMLElement>(".moment-comment-widget");
+		if (widget) { widget.dataset.loading = "true"; widget.setAttribute("aria-busy", "true"); }
+		frame.src = frame.dataset.src;
+		commentObserver?.unobserve(frame);
+	};
+	const mountMoments = () => {
+		const page = document.querySelector<HTMLElement>(".moments-page");
+		if (!page || page.dataset.ready) return;
+		page.dataset.ready = "true";
+		commentObserver?.disconnect();
+		commentObserver = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
+			for (const entry of entries) if (entry.isIntersecting) loadFrame(entry.target as HTMLIFrameElement);
+		}, { rootMargin: "400px 0px" }) : undefined;
+		page.querySelectorAll<HTMLIFrameElement>(".moment-comment-frame").forEach((frame) => {
+			frame.addEventListener("load", () => sendFrameState(frame));
+			if (commentObserver) commentObserver.observe(frame);
+			else loadFrame(frame);
+		});
+		themeObserver?.disconnect();
+		themeObserver = new MutationObserver(() => {
+			if (!page.isConnected) { themeObserver?.disconnect(); return; }
+			page.querySelectorAll<HTMLIFrameElement>(".moment-comment-frame").forEach(sendFrameState);
+		});
+		themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-site-font"] });
+		const lightbox = page.querySelector<HTMLDialogElement>(".moment-lightbox");
+		const identityDialog = page.querySelector<HTMLDialogElement>(".moment-identity-dialog");
+		let pendingMoment: HTMLElement | null = null;
+		identityDialog?.querySelector("[data-cancel-identity]")?.addEventListener("click", () => identityDialog.close());
+		identityDialog?.querySelector<HTMLFormElement>("[data-identity-form]")?.addEventListener("submit", async (event) => {
+			event.preventDefault();
+			if (!pendingMoment) return;
+			const fields = new FormData(event.currentTarget as HTMLFormElement);
+			const result = await changeLike(pendingMoment, { name: String(fields.get("name") || ""), email: String(fields.get("email") || "") });
+			const error = identityDialog.querySelector<HTMLElement>("[data-identity-error]");
+			if (result.error) { if (error) { error.textContent = result.error; error.hidden = false; } }
+			else { identityDialog.close(); pendingMoment = null; }
+		});
+		page.addEventListener("click", (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			target.closest("button.moment-action")?.closest("details")?.removeAttribute("open");
+			const imageButton = target.closest<HTMLButtonElement>("[data-image-src]");
+			if (imageButton && lightbox) {
+				const img = lightbox.querySelector("img");
+				if (img) { img.src = imageButton.dataset.imageSrc || ""; img.alt = imageButton.dataset.imageAlt || "动态图片"; }
+				lightbox.showModal();
+				return;
+			}
+			if (target.closest("[data-close-image]") || target === lightbox) { lightbox?.close(); return; }
+			const moment = target.closest<HTMLElement>("[data-moment]");
+			if (!moment) return;
+			const like = target.closest<HTMLButtonElement>("[data-like]");
+			if (like) {
+				void changeLike(moment).then((result) => {
+					if (result.identityRequired && identityDialog) { pendingMoment = moment; identityDialog.querySelector<HTMLElement>("[data-identity-error]")?.setAttribute("hidden", ""); identityDialog.showModal(); }
+					else if (result.error) like.title = result.error;
+				});
+				return;
+			}
+			const toggle = target.closest<HTMLButtonElement>("[data-comment-toggle]");
+			if (toggle) {
+				const widget = moment.querySelector<HTMLElement>(".moment-comment-widget");
+				if (!widget) return;
+				const open = toggle.getAttribute("aria-expanded") !== "true";
+				toggle.setAttribute("aria-expanded", String(open));
+				widget.classList.toggle("is-open", open);
+				const frame = widget.querySelector<HTMLIFrameElement>("iframe");
+				if (frame) { loadFrame(frame); sendFrameState(frame); }
+			}
+		});
+		page.querySelectorAll<HTMLElement>("[data-moment]").forEach((moment) => {
+			void fetch(`/api/moments/${encodeURIComponent(moment.dataset.moment || "")}/likes`, { credentials: "same-origin" })
+				.then((response) => response.ok ? response.json() as Promise<Likes> : Promise.reject())
+				.then((likes) => updateLikes(moment, likes))
+				.catch(() => { const button = moment.querySelector<HTMLButtonElement>("[data-like]"); if (button) button.title = "点赞服务暂不可用"; });
+		});
+	};
+	window.addEventListener("message", (event) => {
+		if (event.origin !== location.origin || event.data?.type !== "moment-height") return;
+		const frame = [...document.querySelectorAll<HTMLIFrameElement>(".moment-comment-frame")].find((item) => item.dataset.commentFrame === event.data.slug);
+		if (frame && event.source === frame.contentWindow) {
+			frame.style.height = `${Math.max(0, Math.ceil(Number(event.data.height) || 0))}px`;
+			const widget = frame.closest<HTMLElement>(".moment-comment-widget");
+			if (widget && event.data.ready === true) { delete widget.dataset.loading; widget.removeAttribute("aria-busy"); }
+		}
+	});
+	document.addEventListener("click", (event) => {
+		const menu = document.querySelector(".moment-actions details[open]");
+		if (event.target instanceof Node && !menu?.contains(event.target)) menu?.removeAttribute("open");
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") document.querySelector(".moment-actions details[open]")?.removeAttribute("open");
+	});
+	mountMoments();
+	document.addEventListener("swup:page:view", mountMoments);
+</script>
+
+<style>
+	.moments-page {
+		--name-color: #49658e;
+		--muted: color-mix(in srgb, var(--deep-text) 63%, var(--card-bg));
+		--soft: color-mix(in srgb, var(--deep-text) 5%, var(--card-bg));
+		--avatar: 44px;
+		max-width: 600px;
+		margin: auto;
+		color: var(--deep-text);
+		background: var(--card-bg);
+		border-radius: 8px;
+		font-family: var(--font-ui);
+	}
+	:global(.dark) .moments-page { --name-color: #adc6ef; }
+	.moments-cover { display: flex; justify-content: center; align-items: end; aspect-ratio: 2.35; min-height: 165px; background: var(--moments-cover) center 42% / cover; border-radius: 8px 8px 0 0; }
+	.moments-cover :global(.moments-cover-avatar) { width: 80px; height: 80px; transform: translateY(45%); filter: drop-shadow(0 2px 8px #20305020); }
+	.moments-profile { text-align: center; padding: 44px 12px 6px; }
+	.moments-profile h1 { font: 700 20px/1.4 var(--font-ui); }
+	.moments-profile p { color: var(--muted); font-size: 14px; margin-top: 4px; }
+	.moments-list { padding: 0 28px; }
+	.moment { display: grid; grid-template-columns: var(--avatar) minmax(0,1fr); gap: 12px; padding: 22px 0; scroll-margin-top: 6rem; }
+	.moment + .moment { border-top: 1px solid color-mix(in srgb, var(--deep-text) 10%, transparent); }
+	.moment-avatar { width: var(--avatar); height: var(--avatar); border-radius: 7px; }
+	.moment-main { min-width: 0; }
+	.moment-main h2 { margin: 0 0 4px; color: var(--name-color); font: 700 16px/1.4 var(--font-ui); }
+	.moment-body { font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+	.moment-body :global(p) { margin: 0 0 .45rem; white-space: pre-wrap; }
+	.moment-body :global(a) { color: var(--primary); text-decoration: underline; }
+	.moment-images { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; margin: 9px 0 5px; }
+	.moment-images-1 { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+	.moment-images-2, .moment-images-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.moment-image { position: relative; display: block; aspect-ratio: 1; overflow: hidden; padding: 0; border: 0; border-radius: 3px; background: var(--btn-regular-bg); cursor: zoom-in; }
+	.moment-images-1 .moment-image { aspect-ratio: auto; max-height: 360px; max-width: 100%; }
+	.moment-image img { width: 100%; height: 100%; object-fit: cover; transition: transform 200ms ease; }
+	.moment-images-1 .moment-image img { width: auto; height: auto; max-height: 360px; max-width: 100%; object-fit: contain; }
+	.moment-image:hover img { transform: scale(1.035); }
+	.moment-actions { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; }
+	.moment-actions details { position: relative; }
+	.moment-actions summary { display: grid; align-items: center; height: 36px; cursor: pointer; color: var(--name-color); }
+	.moment-actions summary::-webkit-details-marker { display: none; }
+	.moment-actions summary :global(svg) { width: 34px; height: 22px; background: var(--soft); border-radius: 4px; }
+	.moment-actions details > div { position: absolute; right: 40px; top: -2px; display: flex; background: #41454b; border-radius: 5px; z-index: 2; }
+	.moment-action { display: flex; align-items: center; gap: 5px; padding: 0 12px; height: 40px; white-space: nowrap; color: white; font-size: 14px; }
+	.moment-action:hover { background: #ffffff19; }
+	.moment-action[aria-pressed="true"], .moment-action[aria-expanded="true"] { color: #ffc5cf; }
+	.moment-action:disabled { opacity: .45; cursor: not-allowed; }
+	.moment-action :global(svg), .moment-like-line :global(svg) { width: 1rem; height: 1rem; }
+	.moment-like-line { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 4px; color: var(--name-color); background: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+		.moment-like-line[hidden] { display: none; }
+	.moment-identity-dialog { width: min(25rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid color-mix(in srgb, var(--deep-text) 15%, transparent); border-radius: 8px; color: var(--deep-text); background: var(--card-bg); box-shadow: 0 1rem 3rem #11182740; }
+	.moment-identity-dialog::backdrop { background: #15202b80; }
+	.moment-identity-dialog form { display: grid; gap: .8rem; }
+	.moment-identity-dialog h2 { margin: 0; font: 700 1.1rem var(--font-ui); }
+	.moment-identity-dialog label { display: grid; gap: .25rem; font-size: .8rem; }
+	.moment-identity-dialog input { width: 100%; min-height: 2.4rem; padding: .45rem .6rem; border: 1px solid color-mix(in srgb, var(--deep-text) 20%, transparent); border-radius: 5px; color: var(--deep-text); background: var(--page-bg); }
+	.moment-identity-dialog [data-identity-error] { margin: 0; color: #bd4257; font-size: .75rem; }
+	.moment-identity-dialog form > div { display: flex; justify-content: flex-end; gap: .5rem; }
+	.moment-identity-dialog button { min-height: 2.2rem; padding: .35rem .8rem; border: 1px solid color-mix(in srgb, var(--deep-text) 15%, transparent); border-radius: 5px; color: var(--deep-text); background: var(--page-bg); cursor: pointer; }
+	.moment-identity-dialog button[type="submit"] { border-color: var(--primary); color: white; background: var(--primary); }
+	.moment-like-line:not([hidden]) + .moment-comment-widget { margin-top: 1px; }
+	.moment-comment-widget[data-loading="true"]::before { content: "评论加载中…"; display: block; padding: .6rem 0; color: color-mix(in srgb, var(--deep-text) 55%, transparent); font-size: .75rem; }
+	.moment-comment-frame { display: block; width: 100%; height: 0; border: 0; overflow: hidden; background: transparent; }
+	.moment-lightbox { position: fixed; width: min(96vw, 80rem); max-width: none; max-height: 96vh; padding: 0; border: 0; background: transparent; }
+	.moment-lightbox::backdrop { background: rgb(5 10 20 / 82%); }
+	.moment-lightbox img { display: block; max-width: 100%; max-height: 94vh; margin: auto; object-fit: contain; }
+	.moment-lightbox [data-close-image] { position: fixed; top: 1rem; right: 1rem; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; border-radius: 50%; color: white; background: rgb(20 25 35 / 75%); cursor: pointer; }
+	.moments-empty { padding: 4rem 1rem; color: color-mix(in srgb, var(--deep-text) 55%, transparent); text-align: center; }
+	@media (max-width: 600px) {
+		.moments-page { --avatar: 40px; }
+		.moments-list { padding: 0 12px; }
+		.moment { gap: 10px; padding: 17px 0; }
+		.moment-main h2, .moment-body { font-size: 15px; }
+		.moments-cover :global(.moments-cover-avatar) { width: 68px; height: 68px; }
+		.moments-profile { padding-top: 36px; }
+	}
+	@media (prefers-reduced-motion: reduce) { .moment-image img { transition: none; } }
+</style>

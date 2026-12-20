@@ -1,0 +1,9 @@
+{
+  "images": [
+    {
+      "src": "/images/demo-banner.png",
+      "desktopX": 50,
+      "mobileX": 50
+    }
+  ]
+}

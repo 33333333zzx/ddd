@@ -1,0 +1,104 @@
+---
+import type { CollectionEntry } from "astro:content";
+import path from "node:path";
+import { Icon } from "astro-icon/components";
+import I18nKey from "../i18n/i18nKey";
+import { i18n } from "../i18n/translation";
+import { getCategoryUrl, getDir, getTagUrl } from "../utils/url-utils";
+import ImageWrapper from "./misc/ImageWrapper.astro";
+import covers from "../data/home-backgrounds.json";
+
+interface Props {
+  class?: string;
+  entry: CollectionEntry<"posts">;
+  title: string;
+  url: string;
+  published: Date;
+  updated?: Date;
+  tags: string[];
+  category: string | null;
+  image: string;
+  description: string;
+  draft: boolean;
+  style?: string;
+}
+const { entry, title, url, published, tags, category, image, description, style } = Astro.props;
+const { remarkPluginFrontmatter } = await entry.render();
+const excerpt = description || remarkPluginFrontmatter.excerpt;
+const visibleTags = tags.slice(0, 3);
+const date = published.toISOString().slice(0, 10).replaceAll("-", ".");
+---
+<article class:list={["post-card", Astro.props.class]} style={style} data-scroll-reveal>
+  <a class="post-card-cover" href={url} aria-label={`阅读：${title}`}>
+    {image?.trim() ? (
+      <ImageWrapper src={image} basePath={path.join("content/posts/", getDir(entry.id))} alt={title} class="post-cover-image" />
+    ) : <img class="post-cover-image object-cover" src={covers.images[entry.slug.length % covers.images.length].src} alt="" loading="lazy" />}
+    <span class="post-cover-mark" aria-hidden="true"><Icon name="material-symbols:auto-stories-outline-rounded" /></span>
+  </a>
+  <div class="post-card-content">
+    <div class="post-card-topline">
+      <a class="post-category" href={getCategoryUrl(category)}>
+        <span class="post-category-dot" aria-hidden="true"></span>{category || i18n(I18nKey.uncategorized)}
+      </a>
+      <time class="post-date" datetime={published.toISOString()}><Icon name="material-symbols:calendar-today-outline-rounded" />{date}</time>
+    </div>
+    <h3 class="post-card-title content-title" data-title-font={entry.data.titleFont}><a href={url}>{title}</a></h3>
+    {excerpt && <p class="post-excerpt">{excerpt}</p>}
+    {visibleTags.length > 0 && <div class="post-tags">
+      {visibleTags.map(tag => <a href={getTagUrl(tag)}><span aria-hidden="true">#</span> {tag}</a>)}
+      {tags.length > visibleTags.length && <span class="post-tags-more">+{tags.length - visibleTags.length}</span>}
+    </div>}
+    <div class="post-card-footer">
+      <span class="post-reading"><Icon name="material-symbols:schedule-outline-rounded" />
+        {remarkPluginFrontmatter.minutes} {i18n(remarkPluginFrontmatter.minutes === 1 ? I18nKey.minuteCount : I18nKey.minutesCount)}
+        <span aria-hidden="true">·</span>
+        {remarkPluginFrontmatter.words} {i18n(remarkPluginFrontmatter.words === 1 ? I18nKey.wordCount : I18nKey.wordsCount)}
+      </span>
+      <a class="post-read-link" href={url}>阅读全文<Icon name="material-symbols:arrow-forward-rounded" /></a>
+    </div>
+  </div>
+</article>
+<style>
+  .post-card { display: grid; grid-template-columns: minmax(0, 0.35fr) minmax(0, 0.65fr); gap: 0; padding: 0.65rem; border: 1px solid color-mix(in srgb, var(--primary) 12%, transparent); border-radius: .75rem; background: color-mix(in srgb, var(--card-bg) 97%, var(--primary) 3%); box-shadow: 0 4px 20px #304c5905; transition: transform .25s, box-shadow .25s, border-color .25s; }
+  .post-card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--primary) 28%, transparent); box-shadow: 0 12px 32px #304c5910; }
+  .post-card-cover { position: relative; display: block; min-height: 15rem; border-radius: .5rem; overflow: hidden; }
+  .post-card-cover :global(.post-cover-image) { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .post-card-cover :global(img), .post-card-cover :global(svg) { transition: transform .5s ease; }
+  .post-card-cover:hover :global(img), .post-card-cover:hover :global(svg) { transform: scale(1.035); }
+  .post-cover-mark { position: absolute; left: .8rem; top: .8rem; display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border: 1px solid #ffffff60; border-radius: .6rem; background: color-mix(in srgb, var(--card-bg) 75%, transparent); color: var(--primary); font-size: 1rem; }
+  .post-card-content { display: flex; flex-direction: column; min-width: 0; padding: .6rem .85rem .25rem 1.5rem; }
+  .post-card-topline { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+  .post-category { display: inline-flex; align-items: center; gap: .45rem; color: var(--primary); font-size: .74rem; font-weight: 600; }
+  .post-category-dot { width: .35rem; height: .35rem; border-radius: 50%; background: currentColor; }
+  .post-date { display: inline-flex; align-items: center; gap: .35rem; color: color-mix(in srgb, var(--deep-text) 55%, transparent); font-size: .7rem; font-variant-numeric: tabular-nums; }
+  .post-card-title { margin: .65rem 0 .5rem; font-family: var(--selected-title-font, var(--font-ui)); font-size: 1.45rem; font-weight: 700; line-height: 1.55; color: var(--deep-text); overflow-wrap: anywhere; text-wrap: balance; }
+  .post-card-title:is([data-title-font="stkaiti"], [data-title-font="wenkai"], [data-title-font="mashanzheng"], [data-title-font="longcang"]) { font-weight: 400; }
+  .post-card-title a { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .post-card-title a:hover { color: var(--primary); }
+  .post-excerpt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 .8rem; color: color-mix(in srgb, var(--deep-text) 65%, transparent); font-size: .83rem; line-height: 1.85; overflow-wrap: anywhere; }
+  .post-tags { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+  .post-tags a, .post-tags-more { border-radius: .4rem; padding: .2rem .5rem; background: color-mix(in srgb, var(--primary) 7%, transparent); color: color-mix(in srgb, var(--deep-text) 65%, transparent); font-size: .65rem; overflow-wrap: anywhere; }
+  .post-tags a:hover { color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); }
+  .post-tags a span { opacity: .5; }
+  .post-card-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; margin-top: auto; padding-top: .8rem; border-top: 1px solid color-mix(in srgb, var(--primary) 10%, transparent); }
+  .post-reading { display: inline-flex; align-items: center; gap: .35rem; color: color-mix(in srgb, var(--deep-text) 50%, transparent); font-size: .66rem; }
+  .post-reading :global(svg) { font-size: .9rem; }
+  .post-read-link { display: inline-flex; align-items: center; gap: .5rem; color: var(--primary); font-size: .73rem; font-weight: 500; }
+  .post-read-link :global(svg) { transition: transform .2s; }
+  .post-read-link:hover :global(svg) { transform: translateX(3px); }
+  a:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: .25rem; }
+  @media (max-width: 640px) {
+    .post-card { grid-template-columns: minmax(0, 1fr); padding: .6rem; }
+    .post-card-cover { aspect-ratio: 16 / 9; min-height: 0; }
+    .post-card-content { padding: 1rem .6rem .5rem; }
+    .post-card-title { font-size: 1.45rem; }
+    .post-excerpt { font-size: .88rem; }
+    .post-date { font-size: .75rem; }
+    .post-tags a { font-size: .75rem; }
+    .post-reading { font-size: .72rem; }
+    .post-read-link { font-size: .8rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .post-card, .post-card-cover :global(img), .post-card-cover :global(svg), .post-read-link :global(svg) { transition: none; transform: none !important; }
+  }
+</style>

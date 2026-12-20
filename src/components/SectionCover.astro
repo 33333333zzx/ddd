@@ -1,0 +1,43 @@
+---
+interface Props {
+	title: string;
+	id?: string;
+	image: string;
+	focus?: string;
+}
+const {title, id, image, focus = "center 42%"} = Astro.props;
+---
+<header class="section-cover">
+	<img src={image} alt="" style={{objectPosition:focus}} decoding="async" />
+	<div>
+		<h1 id={id}>{title}</h1>
+		<slot />
+	</div>
+</header>
+<style>
+	.section-cover {
+		position:relative;
+		isolation:isolate;
+		display:flex;
+		align-items:center;
+		min-height:14rem;
+		padding:2rem 3rem;
+		border-radius:12px;
+		overflow:hidden;
+		background:#35465c;
+		color:white;
+		text-shadow:0 1px 7px #10183166;
+	}
+	img, .section-cover::after { position:absolute; inset:0; width:100%; height:100%; z-index:-1; }
+	img { object-fit:cover; }
+	.section-cover::after { content:""; background:linear-gradient(90deg,#10152ebd, #17203954 44%,transparent 78%); }
+	h1 { color:inherit; font:700 2.2rem/1.35 var(--font-ui); margin:0; }
+	div { display:grid; gap:.55rem; justify-items:start; font:1.08rem/1.6 "LXGW WenKai",serif; }
+	:global(.dark) img { filter:brightness(.8); }
+	@media(max-width:600px) {
+		.section-cover { min-height:11rem; padding:1.3rem; align-items:end; }
+		.section-cover::after { background:linear-gradient(transparent,#101529b8); }
+		h1 { font-size:1.55rem; }
+		div { font-size:1rem; gap:.3rem; }
+	}
+</style>

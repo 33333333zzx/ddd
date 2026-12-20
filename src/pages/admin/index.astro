@@ -1,0 +1,2260 @@
+---
+import "../../styles/content-fonts.css";
+import "@fontsource/roboto/400.css";
+import "@fontsource/roboto/500.css";
+import "@fontsource/roboto/700.css";
+import HoshiPet from "../../components/HoshiPet.astro";
+import { siteConfig } from "../../config";
+---
+
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width" />
+		<meta name="robots" content="noindex,nofollow" />
+		<link rel="icon" href={siteConfig.favicon[0]?.src || "/images/avatar.svg"} />
+		<title>{siteConfig.title} · 博客后台管理</title>
+	</head>
+	<body class="admin-page">
+		<main class="admin-shell">
+			<header class="admin-header">
+				<a class="admin-brand" href="/" aria-label="返回博客首页">
+					<span class="admin-brand-mark">y</span>
+					<span><strong>{siteConfig.title}</strong><small>博客管理</small></span>
+				</a>
+				<a class="admin-back-link" href="/">返回博客 <span aria-hidden="true">↗</span></a>
+			</header>
+			<admin-app>
+				<div class="admin-loading">正在加载后台…</div>
+			</admin-app>
+			<HoshiPet />
+		</main>
+	</body>
+</html>
+
+<script>
+	import { renderMarkdownPreview } from "../../utils/admin-markdown-preview";
+	import { createAdminPanelLayout } from "../../utils/admin-panel-layout";
+	import { CONTENT_FONT_OPTIONS, normalizeContentFont, type ContentFont } from "../../utils/content-fonts";
+	import { SITE_FONT_OPTIONS, normalizeSiteFont, type SiteFont } from "../../utils/content-fonts";
+	import { siteAppearance } from "../../utils/site-appearance";
+	import { parseHomeBackgrounds, type HomeBackground } from "../../utils/home-backgrounds";
+
+	type CollectionName = "posts" | "diary";
+	type EditorView = "edit" | "split" | "preview";
+	type AdminModule = "music" | "honors" | "guestbook" | "friends" | "appearance" | "home-backgrounds" | "profile" | "albums";
+	type AdminAlbum = { id: string; title: string; description: string; cover: string; images: string[]; dates?: string[]; tone: string };
+	type Entry = {
+		collection: CollectionName;
+		slug: string;
+		sha?: string;
+		title: string;
+		titleFont: ContentFont;
+		bodyFont: ContentFont;
+		date: string;
+		createdAt: string;
+		updated: string;
+		draft: boolean;
+		hidden: boolean;
+		description: string;
+		image: string;
+		tags: string[];
+		category: string;
+		lang: string;
+		mood: string;
+		moodLabel: string;
+		excerpt: string;
+		cover: string;
+		images: string[];
+		pinned: boolean;
+		body: string;
+	};
+
+	const today = () => new Date().toISOString().slice(0, 10);
+	const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+		"&": "&amp;",
+		"<": "&lt;",
+		">": "&gt;",
+		'"': "&quot;",
+		"'": "&#39;",
+	}[character] || character));
+	const statusLabels = { draft: "草稿", published: "已发布", hidden: "已隐藏" };
+	const entryStatus = (entry: Entry) => entry.draft ? "draft" : entry.hidden ? "hidden" : "published";
+	const tagsFromInput = (value: string) => value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
+	function musicBlocks(source: string) {
+		const withoutComments = source.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, " "));
+		const separators = [...withoutComments.matchAll(/^---[ \t]*$/gm)];
+		const blocks: { start: number; end: number; title: string }[] = [];
+		for (let index = 0; index + 1 < separators.length; index++) {
+			const start = (separators[index].index || 0) + separators[index][0].length;
+			const end = separators[index + 1].index || 0;
+			const title = source.slice(start, end).match(/^[ \t]*title:[ \t]*(.*)$/m)?.[1]?.trim();
+			if (!title) continue;
+			blocks.push({ start, end, title });
+		}
+		return blocks;
+	}
+	const iconPaths: Record<string, string> = {
+		"home-backgrounds": '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 3-3 6 5"/>',
+		up: '<path d="m6 15 6-6 6 6"/>',
+		down: '<path d="m6 9 6 6 6-6"/>',
+		appearance: '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1.4 1.4 0 0 1 .7-2.6H17a4 4 0 0 0 4-4C21 6.5 17 3 12 3Z"/><circle cx="7.5" cy="11" r=".7"/><circle cx="10" cy="7.5" r=".7"/><circle cx="14" cy="7.5" r=".7"/>',
+		profile: '<circle cx="12" cy="8" r="3"/><path d="M4 21a8 8 0 0 1 16 0M19 4v4M17 6h4"/>',
+		albums: '<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m5 16 4-4 3 3 2-2 3 3M17 8h4v11a2 2 0 0 1-2 2H8"/>',
+		home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+		posts: '<path d="M5 3h10l4 4v14H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5M7 12h10M7 16h10"/>',
+		diary: '<path d="M4 6h16M4 12h16M4 18h11"/><circle cx="19" cy="18" r="2"/>',
+		logout: '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M8 12h11"/>',
+		back: '<path d="m15 18-6-6 6-6"/>',
+		plus: '<path d="M12 5v14M5 12h14"/>',
+		trash: '<path d="M4 7h16M10 3h4M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
+		link: '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2M14 11a5 5 0 0 0-7.1 0l-2 2A5 5 0 0 0 12 20.1l1.2-1.2"/>',
+		music: '<path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/>',
+		honors: '<path d="M8 4h8v4a4 4 0 0 1-8 0zM12 12v5M8 21h8M9 17h6"/><path d="M8 6H4v2a4 4 0 0 0 4 4M16 6h4v2a4 4 0 0 1-4 4"/>',
+		guestbook: '<path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H6a2 2 0 0 1-2-2z"/><path d="M8 8h8M8 12h5"/>',
+		friends: '<path d="M16 20a4 4 0 0 0-8 0"/><circle cx="12" cy="8" r="3"/><path d="M20 20a4 4 0 0 0-3-3.87M17 5.13a3 3 0 0 1 0 5.74M4 20a4 4 0 0 1 3-3.87M7 5.13a3 3 0 0 0 0 5.74"/>',
+		eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+	};
+	const icon = (name: string) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]}</svg>`;
+	const moodEmojis = ["😀", "😊", "😌", "🤍", "🥰", "😎", "🤔", "😴", "🥳", "😭", "😤", "😮", "🤗", "🙃", "🌈", "✨", "🌙", "☀️", "🍀", "🎧"];
+
+	function emptyEntry(collection: CollectionName): Entry {
+		return {
+			collection,
+			slug: "",
+			title: "",
+			titleFont: "default",
+			bodyFont: "default",
+			date: today(),
+			createdAt: new Date().toISOString(),
+			updated: "",
+			draft: true,
+			hidden: false,
+			description: "",
+			image: "",
+			tags: [],
+			category: "",
+			lang: "",
+			mood: "😊",
+			moodLabel: "今天的心情",
+			excerpt: "",
+			cover: "",
+			images: [],
+			pinned: false,
+			body: "",
+		};
+	}
+
+	class AdminApp extends HTMLElement {
+		private kind: CollectionName = "posts";
+		private module: AdminModule | null = null;
+		private items: Entry[] | null = null;
+		private loadVersion = 0;
+		private current: Entry | null = null;
+		private dataSource = "";
+		private dataSha = "";
+		private appearanceFont: SiteFont = siteAppearance.font;
+		private appearanceReady = false;
+		private siteData: { title: string; favicon: string } = { title: "yyn's Life", favicon: "/images/avatar.svg" };
+		private siteDataSha = "";
+		private profileData: Record<string, unknown> = {};
+		private profileReady = false;
+		private backgrounds: HomeBackground[] = [];
+		private backgroundsReady = false;
+		private albumsData: { hero: string; albums: AdminAlbum[] } = { hero: "", albums: [] };
+		private albumsReady = false;
+		private selectedAlbumIndex = 0;
+		private backgroundPreviews = new Map<string, string>();
+		private momentImagePreviews = new Map<string, string>();
+		private notice = "";
+		private busy = false;
+		private editorView: EditorView = "edit";
+		private previewTimer: ReturnType<typeof setTimeout> | undefined;
+		private panelLayout: ReturnType<typeof createAdminPanelLayout> | undefined;
+
+		connectedCallback() {
+			this.panelLayout ??= createAdminPanelLayout(this);
+			if (this.dataset.ready === "true") return;
+			this.dataset.ready = "true";
+			this.addEventListener("click", this.handleClick);
+			this.addEventListener("submit", this.handleSubmit);
+			this.addEventListener("input", this.handleInput);
+			this.addEventListener("change", this.handleInput);
+			void this.checkSession();
+		}
+
+		disconnectedCallback() {
+			clearTimeout(this.previewTimer);
+			for (const url of this.backgroundPreviews.values()) URL.revokeObjectURL(url);
+			this.backgroundPreviews.clear();
+			for (const url of this.momentImagePreviews.values()) URL.revokeObjectURL(url);
+			this.momentImagePreviews.clear();
+			this.panelLayout?.destroy();
+			this.panelLayout = undefined;
+		}
+
+		private async checkSession() {
+			try {
+				const response = await fetch("/api/admin/session", { credentials: "same-origin" });
+				const data = await response.json() as { authenticated?: boolean };
+				if (data.authenticated) {
+					this.renderWorkspace();
+					if (this.module) await this.loadModule();
+					else await this.loadItems();
+				} else {
+					this.renderLogin();
+				}
+			} catch {
+				this.renderLogin("后台接口暂时无法连接，请确认 Cloudflare Pages Functions 已部署。");
+			}
+		}
+
+		private renderLogin(error = "") {
+			this.innerHTML = `<section class="admin-auth-panel">
+				<div class="admin-auth-icon">✦</div>
+				<p class="admin-eyebrow">PRIVATE WORKSPACE</p>
+				<h1>进入内容后台</h1>
+					<p class="admin-muted">这里用于管理文章和个人动态，访客不会看到这个页面。</p>
+				<form id="login-form" class="admin-login-form">
+					<label>管理员密码<input name="password" type="password" autocomplete="current-password" placeholder="输入后台密码" required /></label>
+					<button class="admin-primary-button" type="submit">登录后台 <span aria-hidden="true">→</span></button>
+				</form>
+				${error ? `<p class="admin-error">${escapeHtml(error)}</p>` : ""}
+				<p class="admin-auth-hint">部署后可使用 Cloudflare Access 保护 <code>/admin</code>，密码登录用于本地测试和备用访问。</p>
+			</section>`;
+		}
+
+		private moduleTitle() {
+			if (this.module === "profile") return "个人资料";
+			if (this.module === "appearance") return "站点设置";
+			if (this.module === "home-backgrounds") return "首页背景";
+			if (this.module === "albums") return "相册";
+			return this.module === "music" ? "\u97f3\u4e50" : this.module === "honors" ? "\u8363\u8a89\u5899" : this.module === "friends" ? "\u53cb\u94fe" : "\u7559\u8a00\u677f";
+		}
+
+		private moduleDescription() {
+			if (this.module === "profile") return "管理站主名称、简介、头像、身份信息和社交链接。";
+			if (this.module === "appearance") return "修改网站名称、浏览器图标和全站默认字体。";
+			if (this.module === "home-backgrounds") return "上传和调整首页首屏的轮播图片。";
+			if (this.module === "albums") return "新增、编辑和删除相册，上传相册封面与照片。";
+			return this.module === "music"
+				? "上传音频、设置封面并编辑歌单。保存后网站会重新部署。"
+				: this.module === "honors"
+					? "\u7ef4\u62a4\u5173\u4e8e\u9875\u9762\u7684\u8363\u8a89\u8bb0\u5f55\uff0c\u6bcf\u9879\u8bb0\u5f55\u4f7f\u7528\u4e00\u6bb5 Markdown\u3002"
+					: this.module === "friends"
+						? "\u7f16\u8f91\u597d\u53cb\u7684\u7f51\u7ad9\u4fe1\u606f\u3001\u6807\u7b7e\u548c\u5361\u7247\u914d\u8272\u3002"
+						: "\u4fee\u6539\u7559\u8a00\u677f\u6807\u9898\u3001\u8bf4\u660e\u548c Twikoo \u670d\u52a1\u5730\u5740\u3002";
+		}
+
+		private contentSidebar() {
+			return `<div class="admin-side-intro"><div class="admin-side-title"><h1>${this.kind === "posts" ? "文章" : "个人动态"}</h1><button class="admin-new-button" data-action="new" type="button" aria-label="新建内容" title="新建内容">${icon("plus")}</button></div></div>
+				<div class="admin-library-tools">
+					<input type="search" data-content-search aria-label="搜索当前栏目" placeholder="${this.kind === "posts" ? "搜索标题、正文或标签" : "搜索动态文字或日期"}" />
+					<div class="admin-list-heading"><select data-status-filter aria-label="筛选发布状态"><option value="">全部状态</option>${Object.entries(statusLabels).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select><span data-result-count role="status"></span></div>
+				</div>
+				<div class="admin-list" data-list><div class="admin-list-empty">\u6b63\u5728\u8bfb\u53d6\u5185\u5bb9\u2026</div></div>
+				<div class="admin-sidebar-footer"><span class="admin-status-dot"></span><span>GitHub \u5185\u5bb9\u6e90</span></div>`;
+		}
+
+		private moduleSidebar() {
+			if (this.module === "albums") return this.albumSidebar();
+			const fileLabel = this.module === "home-backgrounds" ? "轮播配置" : "配置文件";
+			return `<div class="admin-side-intro"><p class="admin-eyebrow">网站模块</p><div class="admin-side-title"><h1>${this.moduleTitle()}</h1></div><p class="admin-module-sidebar-copy">${this.moduleDescription()}</p></div>
+				<div class="admin-module-side-card"><span class="admin-module-side-icon">${icon(this.module || "music")}</span><strong>${fileLabel}</strong><small>\u4fdd\u5b58\u540e\u63d0\u4ea4\u5230 GitHub</small></div>
+				<div class="admin-sidebar-footer"><span class="admin-status-dot"></span><span>GitHub \u5185\u5bb9\u6e90</span></div>`;
+		}
+
+		private albumSidebar() {
+			return `<div class="admin-side-intro"><p class="admin-eyebrow">图片内容</p><div class="admin-side-title"><h1>相册</h1><button class="admin-new-button" data-album-action="add" type="button" aria-label="新增相册" title="新增相册">${icon("plus")}</button></div><p class="admin-module-sidebar-copy">${this.albumsData.albums.length ? `共 ${this.albumsData.albums.length} 个相册，选择一个进行编辑。` : "还没有相册，先创建一个相册吧。"}</p></div>
+				<div class="admin-album-sidebar-list" data-album-sidebar-list><div class="admin-list-empty">正在读取相册…</div></div>
+				<div class="admin-sidebar-footer"><span class="admin-status-dot"></span><span>GitHub 内容源</span></div>`;
+		}
+
+		private renderWorkspace() {
+			this.innerHTML = `<section class="admin-workspace">
+				<aside id="admin-navigation" class="admin-rail" aria-label="\u540e\u53f0\u5bfc\u822a">
+					<a class="admin-rail-button" href="/" aria-label="\u8fd4\u56de\u535a\u5ba2" title="\u8fd4\u56de\u535a\u5ba2">${icon("home")}</a>
+					<button class="admin-rail-button ${!this.module && this.kind === "posts" ? "is-active" : ""}" data-kind="posts" type="button" aria-label="\u6587\u7ae0" title="\u6587\u7ae0">${icon("posts")}</button>
+					<button class="admin-rail-button ${!this.module && this.kind === "diary" ? "is-active" : ""}" data-kind="diary" type="button" aria-label="个人动态" title="个人动态">${icon("diary")}</button>
+					<button class="admin-rail-button ${this.module === "music" ? "is-active" : ""}" data-module="music" type="button" aria-label="\u97f3\u4e50" title="\u97f3\u4e50">${icon("music")}</button>
+					<button class="admin-rail-button ${this.module === "honors" ? "is-active" : ""}" data-module="honors" type="button" aria-label="\u8363\u8a89\u5899" title="\u8363\u8a89\u5899">${icon("honors")}</button>
+					<button class="admin-rail-button ${this.module === "friends" ? "is-active" : ""}" data-module="friends" type="button" aria-label="\u53cb\u94fe" title="\u53cb\u94fe">${icon("friends")}</button>
+					<button class="admin-rail-button ${this.module === "albums" ? "is-active" : ""}" data-module="albums" type="button" aria-label="相册" title="相册">${icon("albums")}</button>
+					<button class="admin-rail-button ${this.module === "guestbook" ? "is-active" : ""}" data-module="guestbook" type="button" aria-label="\u7559\u8a00\u677f" title="\u7559\u8a00\u677f">${icon("guestbook")}</button>
+					<button class="admin-rail-button ${this.module === "home-backgrounds" ? "is-active" : ""}" data-module="home-backgrounds" type="button" aria-label="首页背景" title="首页背景">${icon("home-backgrounds")}</button>
+					<button class="admin-rail-button ${this.module === "profile" ? "is-active" : ""}" data-module="profile" type="button" aria-label="个人资料" title="个人资料">${icon("profile")}</button>
+					<div class="admin-rail-spacer"></div>
+					<button class="admin-rail-button ${this.module === "appearance" ? "is-active" : ""}" data-module="appearance" type="button" aria-label="站点设置" title="站点设置">${icon("appearance")}</button>
+					<button class="admin-rail-button" data-action="logout" type="button" aria-label="\u9000\u51fa\u767b\u5f55" title="\u9000\u51fa\u767b\u5f55">${icon("logout")}</button>
+				</aside>
+				<div class="admin-panel-resizer" data-resize-panel="rail" role="separator" tabindex="0" aria-label="调整导航栏宽度" aria-orientation="vertical" aria-controls="admin-navigation" title="拖动调整导航栏宽度，双击恢复默认"></div>
+				<aside id="admin-content-sidebar" class="admin-sidebar">${this.module ? this.moduleSidebar() : this.contentSidebar()}</aside>
+				<div class="admin-panel-resizer" data-resize-panel="sidebar" role="separator" tabindex="0" aria-label="调整列表与编辑区宽度" aria-orientation="vertical" aria-controls="admin-content-sidebar admin-content-editor" title="拖动调整列表与编辑区宽度，双击恢复默认"></div>
+				<section id="admin-content-editor" class="admin-editor" data-editor></section>
+			</section>`;
+			this.panelLayout?.refresh();
+		}
+
+		private async loadItems() {
+			const version = ++this.loadVersion;
+			this.items = null;
+			this.setList(`<div class="admin-list-empty">正在读取内容…</div>`);
+			const count = this.querySelector("[data-result-count]");
+			if (count) count.textContent = "";
+			try {
+				const response = await fetch(`/api/admin/${this.kind}`, { credentials: "same-origin" });
+				const data = await response.json() as Entry[] | { error?: string };
+				if (!response.ok || !Array.isArray(data)) throw new Error((data as { error?: string }).error || "内容读取失败。");
+				if (version !== this.loadVersion) return;
+				this.items = data;
+				this.renderList();
+				if (!this.current || !this.querySelector("#editor-form")) this.renderEditor();
+			} catch (error) {
+				if (version !== this.loadVersion) return;
+				this.setList(`<div class="admin-list-empty admin-error">${escapeHtml(error instanceof Error ? error.message : "内容读取失败。")}<button class="admin-secondary-button" data-action="retry-list" type="button">重新读取</button></div>`);
+				if (!this.current || !this.querySelector("#editor-form")) this.renderEditor();
+			}
+		}
+
+		private async loadModule() {
+			if (!this.module) return;
+			const version = ++this.loadVersion;
+			if (this.module === "home-backgrounds") {
+				this.backgroundsReady = false;
+				this.renderBackgrounds();
+				try {
+					const response = await fetch("/api/admin/home-backgrounds", { credentials: "same-origin" });
+					const data = await response.json() as { images?: unknown; sha?: string; error?: string };
+					if (!response.ok) throw new Error(data.error || "背景配置读取失败。");
+					if (version !== this.loadVersion) return;
+					this.backgrounds = parseHomeBackgrounds({ images: data.images });
+					this.dataSha = data.sha || "";
+					this.backgroundsReady = true;
+					this.renderBackgrounds();
+				} catch (error) { if (version === this.loadVersion) this.renderBackgrounds(error instanceof Error ? error.message : "读取失败。"); }
+				return;
+			}
+			if (this.module === "profile") {
+				this.profileReady = false;
+				this.renderProfile();
+				try {
+					const response = await fetch("/api/admin/profile", { credentials: "same-origin" });
+					const data = await response.json() as { profile?: Record<string, unknown>; sha?: string; error?: string };
+					if (!response.ok || !data.profile) throw new Error(data.error || "个人资料读取失败。");
+					if (version !== this.loadVersion) return;
+					this.profileData = data.profile;
+					this.dataSha = data.sha || "";
+					this.profileReady = true;
+					this.renderProfile();
+				} catch (error) { if (version === this.loadVersion) this.renderProfile(error instanceof Error ? error.message : "读取失败。"); }
+				return;
+			}
+			if (this.module === "appearance") {
+				this.appearanceReady = false;
+				this.renderAppearance();
+				try {
+					const [appearanceResponse, siteResponse] = await Promise.all([
+						fetch("/api/admin/appearance", { credentials: "same-origin" }),
+						fetch("/api/admin/site", { credentials: "same-origin" }),
+					]);
+					const data = await appearanceResponse.json() as { font?: string; sha?: string; error?: string };
+					const siteData = await siteResponse.json() as { site?: { title?: string; favicon?: string }; sha?: string; error?: string };
+					if (!appearanceResponse.ok || !data.font) throw new Error(data.error || "全站字体配置读取失败。");
+					if (!siteResponse.ok || !siteData.site) throw new Error(siteData.error || "站点设置读取失败。");
+					if (version !== this.loadVersion) return;
+					this.appearanceFont = normalizeSiteFont(data.font);
+					this.dataSha = data.sha || "";
+					this.siteData = { title: siteData.site.title || "yyn's Life", favicon: siteData.site.favicon || "/images/avatar.svg" };
+					this.siteDataSha = siteData.sha || "";
+					this.appearanceReady = true;
+					this.renderAppearance();
+				} catch (error) { if (version === this.loadVersion) this.renderAppearance(error instanceof Error ? error.message : "读取失败。"); }
+				return;
+			}
+			if (this.module === "albums") {
+				this.albumsReady = false;
+				this.renderAlbums();
+				try {
+					const response = await fetch("/api/admin/albums", { credentials: "same-origin" });
+					const data = await response.json() as { hero?: unknown; albums?: unknown; sha?: string; error?: string };
+					if (!response.ok || !Array.isArray(data.albums)) throw new Error(data.error || "相册配置读取失败。");
+					if (version !== this.loadVersion) return;
+					this.albumsData = { hero: typeof data.hero === "string" ? data.hero : "", albums: (data.albums as AdminAlbum[]).map((album) => this.normalizeAlbum(album)) };
+					this.selectedAlbumIndex = Math.min(this.selectedAlbumIndex, Math.max(0, this.albumsData.albums.length - 1));
+					this.dataSha = data.sha || "";
+					this.albumsReady = true;
+					this.renderAlbumSidebar();
+					this.renderAlbums();
+				} catch (error) { if (version === this.loadVersion) this.renderAlbums(error instanceof Error ? error.message : "读取失败。"); }
+				return;
+			}
+			this.dataSource = "";
+			this.dataSha = "";
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor) return;
+			editor.innerHTML = '<div class="admin-list-empty" role="status">正在读取配置…</div>';
+			try {
+				const response = await fetch(`/api/admin/${this.module}`, { credentials: "same-origin" });
+				const data = await response.json() as { source?: string; sha?: string; error?: string };
+				if (!response.ok || typeof data.source !== "string") throw new Error(data.error || "\u914d\u7f6e\u8bfb\u53d6\u5931\u8d25\u3002");
+				if (version !== this.loadVersion) return;
+				this.dataSource = data.source;
+				this.dataSha = data.sha || "";
+				this.renderModuleEditor();
+			} catch (error) {
+				if (version !== this.loadVersion) return;
+				editor.innerHTML = `<div class="admin-list-empty admin-error">${escapeHtml(error instanceof Error ? error.message : "配置读取失败。")}<button class="admin-secondary-button" type="button" data-module="${this.module}">重新读取</button></div>`;
+			}
+		}
+
+		private moduleTemplate() {
+			if (this.module === "music") return `\n---\ntitle: \u6b4c\u66f2\u540d\u79f0\nartist: \u6b4c\u624b\u540d\u79f0\nurl: /audio/song.mp3\n---\n`;
+			if (this.module === "honors") return `\n---\ndate: 2026-01\nname: \u5956\u9879\u540d\u79f0\nissuer: \u9881\u53d1\u5355\u4f4d\naward: \u83b7\u5f97\u7b49\u7ea7\n---\n`;
+			if (this.module === "friends") return `\n---\nname: \u670b\u53cb\u7684\u535a\u5ba2\nurl: https://example.com\navatar: https://example.com/avatar.png\ndescription: \u5206\u4eab\u6280\u672f\u3001\u751f\u6d3b\u548c\u6b63\u5728\u5b66\u4e60\u7684\u4e8b\u60c5\ntags: \u751f\u6d3b, \u6280\u672f\ntone: sky\n---\n`;
+			return `\n---\ntitle: \u7559\u8a00\u677f\ndescription: \u7559\u4e0b\u4f60\u7684\u60f3\u6cd5\uff0c\u548c\u6211\u6253\u4e2a\u62db\u547c\u5427\u3002\nenvId: https://\u4f60\u7684-twikoo-\u670d\u52a1\u5730\u5740\n---\n`;
+		}
+
+		private splitAlbumValues(values: string[] = []) {
+			return values.flatMap((value) => String(value ?? "").replace(/\\n/g, "\n").split(/\r?\n/)).map((value) => value.trim()).filter(Boolean);
+		}
+
+		private normalizeAlbum(album: AdminAlbum): AdminAlbum {
+			return { ...album, images: this.splitAlbumValues(album.images), dates: this.splitAlbumValues(album.dates || []) };
+		}
+
+		private readAlbumPhotoRows(card: HTMLElement) {
+			const images: string[] = [];
+			const dates: string[] = [];
+			card.querySelectorAll<HTMLElement>("[data-album-photo-row]").forEach((row) => {
+				const image = row.querySelector<HTMLInputElement>("[data-album-photo-field=image]")?.value.trim() || "";
+				if (!image) return;
+				images.push(image);
+				dates.push(row.querySelector<HTMLInputElement>("[data-album-photo-field=date]")?.value.trim() || "");
+			});
+			return { images, dates };
+		}
+
+		private albumPhotoRow(image: string, date: string, index: number) {
+			return `<div class="admin-album-photo-row" data-album-photo-row>
+				<span class="admin-album-photo-number">${String(index + 1).padStart(2, "0")}</span>
+				<span class="admin-album-row-thumb" data-album-row-thumb>${image ? `<img src="${escapeHtml(image)}" alt="第 ${index + 1} 张照片" loading="eager" />` : "暂无预览"}</span>
+				<label>照片地址<input data-album-photo-field="image" value="${escapeHtml(image)}" placeholder="粘贴图片地址" /></label>
+				<label>照片时间<input data-album-photo-field="date" value="${escapeHtml(date)}" placeholder="例如 2026-01-01" /></label>
+				<button class="admin-danger-button" data-album-image-remove type="button" aria-label="删除第 ${index + 1} 张照片">删除</button>
+			</div>`;
+		}
+
+		private renderAlbumSidebar() {
+			const list = this.querySelector<HTMLElement>("[data-album-sidebar-list]");
+			if (!list) return;
+			if (!this.albumsData.albums.length) {
+				list.innerHTML = `<div class="admin-list-empty">还没有相册，点击上方的加号创建。</div>`;
+				return;
+			}
+			list.innerHTML = this.albumsData.albums.map((album, index) => {
+				const cover = album.cover || album.images?.[0] || "";
+				return `<button class="admin-album-sidebar-item ${index === this.selectedAlbumIndex ? "is-selected" : ""}" data-album-select data-index="${index}" type="button">
+					<span class="admin-album-sidebar-cover">${cover ? `<img src="${escapeHtml(cover)}" alt="" loading="lazy" />` : `<span>${String(index + 1).padStart(2, "0")}</span>`}</span>
+					<span class="admin-album-sidebar-copy"><strong>${escapeHtml(album.title || "未命名相册")}</strong><small>${album.images?.length || 0} 张照片</small></span>
+				</button>`;
+			}).join("");
+		}
+
+		private renderAlbumPhotoPreview(card: HTMLElement) {
+			const preview = card.querySelector<HTMLElement>("[data-album-photo-preview]");
+			if (!preview) return;
+			const { images, dates } = this.readAlbumPhotoRows(card);
+			card.querySelectorAll<HTMLElement>("[data-album-photo-row]").forEach((row, index) => {
+				const thumb = row.querySelector<HTMLElement>("[data-album-row-thumb]");
+				const image = row.querySelector<HTMLInputElement>("[data-album-photo-field=image]")?.value.trim() || "";
+				if (thumb) thumb.innerHTML = image ? `<img src="${escapeHtml(image)}" alt="第 ${index + 1} 张照片" loading="lazy" />` : "暂无预览";
+			});
+			preview.innerHTML = images.length ? images.map((image, index) => `<figure class="admin-album-photo-preview"><img src="${escapeHtml(image)}" alt="第 ${index + 1} 张照片" loading="eager" onerror="this.closest('figure')?.classList.add('is-broken')" /><figcaption><span>${dates[index] ? escapeHtml(dates[index]) : `第 ${index + 1} 张`}</span></figcaption></figure>`).join("") : `<p class="admin-album-preview-empty">添加照片地址后，这里会显示缩略图预览。</p>`;
+		}
+
+		private renderAlbums(error = "") {
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor) return;
+			const album = this.albumsData.albums[this.selectedAlbumIndex];
+			const index = this.selectedAlbumIndex;
+			const photoRows = album?.images.map((image, photoIndex) => this.albumPhotoRow(image, album.dates?.[photoIndex] || "", photoIndex)).join("") || "";
+			const card = album ? `<article class="admin-album-item" data-admin-album data-index="${index}">
+				<div class="admin-album-item-head"><div><span class="admin-album-number">${String(index + 1).padStart(2, "0")}</span><strong>编辑：${escapeHtml(album.title || "未命名相册")}</strong><small>${album.images?.length || 0} 张照片</small></div><button class="admin-danger-button" data-album-action="remove" data-index="${index}" type="button">删除当前相册</button></div>
+				<div class="admin-form-grid admin-album-fields">
+					<label>相册标识<input data-album-field="id" value="${escapeHtml(album.id)}" placeholder="例如 life" /></label>
+					<label>相册标题<input data-album-field="title" value="${escapeHtml(album.title)}" placeholder="例如 日常拾光" /></label>
+					<label class="admin-field-wide">相册描述<input data-album-field="description" value="${escapeHtml(album.description)}" placeholder="一句话介绍这个相册" /></label>
+					<label>封面地址<input data-album-field="cover" value="${escapeHtml(album.cover)}" placeholder="上传后自动填写，也可粘贴 HTTPS 地址" /><span class="admin-album-cover-preview" data-album-cover-preview>${album.cover ? `<img src="${escapeHtml(album.cover)}" alt="相册封面预览" loading="lazy" />` : "暂无封面"}</span></label>
+					<label>卡片配色<select data-album-field="tone"><option value="rose" ${album.tone === "rose" ? "selected" : ""}>玫瑰</option><option value="sky" ${album.tone === "sky" ? "selected" : ""}>天空</option><option value="mint" ${album.tone === "mint" ? "selected" : ""}>薄荷</option><option value="lilac" ${album.tone === "lilac" ? "selected" : ""}>丁香</option></select></label>
+				</div>
+				<div class="admin-album-photo-editor"><div class="admin-album-photo-editor-head"><div><strong>照片列表</strong><span>一张照片一行，可分别修改地址和时间</span></div><button class="admin-secondary-button" data-album-image-add type="button">新增照片</button></div><div class="admin-album-photo-rows" data-album-photo-rows>${photoRows || `<p class="admin-album-photo-empty">还没有照片，点击“新增照片”开始添加。</p>`}</div></div>
+				<div class="admin-album-preview-heading"><strong>照片预览</strong><span>删除前先确认缩略图和日期</span></div><div class="admin-album-photo-grid" data-album-photo-preview></div>
+				<div class="admin-album-upload"><label>上传照片<input type="file" data-album-file accept="image/jpeg,image/png,image/webp,image/gif" /></label><small data-album-upload-status>上传后会自动追加到照片地址。</small></div>
+			</article>` : `<div class="admin-list-empty">还没有相册，点击左侧上方的加号创建。</div>`;
+			editor.innerHTML = `<div class="admin-editor-topbar">
+				<button class="admin-back-button" data-action="module-back" type="button">${icon("back")}<span>返回内容管理</span></button>
+				<span class="admin-save-state" role="status">${error ? "读取失败" : this.notice || "相册编辑"}</span>
+				<div class="admin-editor-actions"><button class="admin-primary-button" data-module-action="save" type="button">保存相册</button></div>
+			</div>
+			${error ? `<p class="admin-notice">${escapeHtml(error)}</p>` : ""}
+			<div class="admin-module-editor admin-albums-editor">
+				<div class="admin-module-heading"><div class="admin-module-heading-icon">${icon("albums")}</div><div><p class="admin-eyebrow">相册设置</p><h2>${album ? escapeHtml(album.title || "未命名相册") : "相册"}</h2><p>编辑当前相册的封面、描述和照片。每张照片都有缩略图，删除前可以先确认内容。</p></div></div>
+				<label class="admin-field-wide admin-album-hero-field">相册页顶部背景地址<input data-albums-hero value="${escapeHtml(this.albumsData.hero)}" placeholder="HTTPS 图片地址" /></label>
+				<div class="admin-album-list">${card}</div>
+			</div>`;
+			if (album) this.renderAlbumPhotoPreview(editor.querySelector<HTMLElement>("[data-admin-album]")!);
+		}
+
+		private renderModuleEditor(error = "") {
+			if (this.module === "home-backgrounds") { this.renderBackgrounds(error); return; }
+			if (this.module === "profile") { this.renderProfile(error); return; }
+			if (this.module === "appearance") { this.renderAppearance(error); return; }
+			if (this.module === "albums") { this.renderAlbums(error); return; }
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor || !this.module) return;
+			const source = this.dataSource;
+			const helper = this.module === "music"
+				? "上传歌曲后可在下方修改歌名和歌手；封面可选，不设置时显示默认封面。"
+				: this.module === "honors"
+					? "\u6bcf\u9879\u8363\u8a89\u4f7f\u7528\u4e00\u6bb5 --- \u5305\u8d77\u6765\uff0c\u53ef\u586b\u5199 date\u3001name\u3001issuer\u3001award\u3002"
+					: this.module === "friends"
+						? "\u6bcf\u4e2a\u597d\u53cb\u4f7f\u7528\u4e00\u6bb5 --- \u5305\u8d77\u6765\uff0c\u586b\u5199 name\u3001url\u3001avatar \u548c description\uff1btags \u548c tone \u53ef\u9009\uff0c\u672c\u7ad9\u586b owner: true\u3002"
+						: "envId \u586b\u5199 Twikoo \u670d\u52a1\u5730\u5740\uff1btitle \u548c description \u4f1a\u663e\u793a\u5728\u7559\u8a00\u677f\u9876\u90e8\u3002\u7ba1\u7406\u73b0\u6709\u7559\u8a00\u8bf7\u4f7f\u7528 Twikoo \u7ba1\u7406\u9762\u677f\u3002";
+			const guestbookAdminLink = this.module === "guestbook"
+				? `<a class="admin-secondary-button admin-admin-link" href="/guestbook/?admin=1" target="_blank" rel="noopener noreferrer">\u7ba1\u7406\u73b0\u6709\u7559\u8a00 \u2197</a>`
+				: "";
+			editor.innerHTML = `<div class="admin-editor-topbar">
+				<button class="admin-back-button" data-action="module-back" type="button">${icon("back")}<span>\u8fd4\u56de\u5185\u5bb9\u7ba1\u7406</span></button>
+				<span class="admin-save-state" role="status">${error ? "\u8bfb\u53d6\u5931\u8d25" : this.notice || "\u914d\u7f6e\u7f16\u8f91"}</span>
+				<div class="admin-editor-actions">${guestbookAdminLink}<button class="admin-secondary-button" data-module-action="template" type="button">\u63d2\u5165\u6a21\u677f</button><button class="admin-primary-button" data-module-action="save" type="button">\u4fdd\u5b58\u914d\u7f6e</button></div>
+			</div>
+			${error ? `<p class="admin-notice">${escapeHtml(error)}</p>` : ""}
+			<div class="admin-module-editor">
+				<div class="admin-module-heading"><div class="admin-module-heading-icon">${icon(this.module)}</div><div><p class="admin-eyebrow">${this.module.toUpperCase()} SETTINGS</p><h2>${this.moduleTitle()}</h2><p>${helper}</p></div></div>
+				${this.module === "music" ? `<div class="admin-audio-upload"><label><span>上传歌曲</span><input type="file" accept="audio/*,.mp3,.m4a,.ogg,.wav,.flac,.aac" data-audio-file /></label><button class="admin-secondary-button" data-module-action="upload" type="button">上传并添加</button><small data-upload-status>上传后请在下方检查歌名和歌手，再保存歌单。</small></div><div class="admin-audio-upload"><label><span>设置封面</span><select data-cover-track aria-label="选择要设置封面的歌曲">${musicBlocks(source).map((block, index) => `<option value="${index}">${escapeHtml(block.title)}</option>`).join("")}</select><input type="file" accept="image/jpeg,image/png,image/webp" data-cover-file aria-label="选择封面图片" /></label><button class="admin-secondary-button" data-module-action="upload-cover" type="button">上传并应用</button><small data-cover-status>支持 JPG、PNG、WebP，最大 8 MB；保存歌单后生效。</small></div>` : ""}
+				<label class="admin-module-source-label">\u914d\u7f6e\u5185\u5bb9<textarea class="admin-module-source" data-module-source spellcheck="false" aria-label="${this.moduleTitle()}\u914d\u7f6e">${escapeHtml(source)}</textarea></label>
+					<div class="admin-module-tip"><strong>\u4fdd\u5b58\u524d\u68c0\u67e5</strong><span>${this.module === "music" ? "确认歌曲名称、歌手、音频路径和可选封面路径后保存歌单。上传文件本身不会自动发布新歌单。" : this.module === "honors" ? "\u4fdd\u5b58\u540e\u5173\u4e8e\u9875\u9762\u4f1a\u81ea\u52a8\u8bfb\u53d6\u5e76\u5206\u9875\u663e\u793a\uff0c\u6bcf\u9875\u6700\u591a 5 \u9879\u3002" : this.module === "friends" ? "url \u4f7f\u7528 http(s) \u7f51\u5740\uff1btags \u7528\u9017\u53f7\u5206\u9694\uff0ctone \u53ef\u9009 gold\u3001sky\u3001mint\u3001rose \u6216 lilac\u3002\u7f51\u7ad9\u72b6\u6001\u5728 Cloudflare Pages \u90e8\u7f72\u540e\u68c0\u6d4b\u3002" : "\u7559\u8a00\u5185\u5bb9\u4f7f\u7528 Twikoo \u4fdd\u5b58\u3002\u70b9\u51fb\u53f3\u4e0a\u65b9\u201c\u7ba1\u7406\u73b0\u6709\u7559\u8a00\u201d\uff0c\u767b\u5f55 Twikoo \u7ba1\u7406\u5bc6\u7801\u540e\u53ef\u9690\u85cf\u3001\u663e\u793a\u3001\u5220\u9664\u3001\u7f16\u8f91\u548c\u7f6e\u9876\u3002"}</span></div>
+			</div>`;
+		}
+
+		private renderAppearance(error = "") {
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor) return;
+			editor.innerHTML = `<div class="admin-editor-topbar">
+				<button class="admin-back-button" data-action="module-back" type="button">${icon("back")}<span>返回内容管理</span></button>
+				<span class="admin-save-state" role="status">${error ? "读取失败" : this.appearanceReady ? "全站设置" : "正在读取…"}</span>
+				<div class="admin-editor-actions"><button class="admin-primary-button" data-module-action="save" type="button" ${!this.appearanceReady ? "disabled" : ""}>保存设置</button></div>
+			</div>
+			${error ? `<p class="admin-notice">${escapeHtml(error)}</p>` : ""}
+			<div class="admin-module-editor">
+				<div class="admin-module-heading"><div class="admin-module-heading-icon">${icon("appearance")}</div><div><p class="admin-eyebrow">站点设置</p><h2>网站名称与图标</h2><p>浏览器标签、后台品牌和页面标题都会使用这里的设置。</p></div></div>
+				<div class="admin-form-grid admin-site-settings-grid">
+					<label>网站名称<input data-site-title value="${escapeHtml(this.siteData.title)}" maxlength="80" placeholder="例如 yyn's Life" ${!this.appearanceReady ? "disabled" : ""} /></label>
+					<label>网站图标地址<input data-site-favicon value="${escapeHtml(this.siteData.favicon)}" placeholder="站内路径或 https 图片地址" ${!this.appearanceReady ? "disabled" : ""} /></label>
+					<label class="admin-field-wide admin-site-icon-upload">上传网站图标<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-site-icon-file ${!this.appearanceReady ? "disabled" : ""} /><small data-site-icon-status>支持 JPG、PNG、WebP 和 GIF，最大 8 MB。上传后仍需点击保存设置。</small></label>
+				</div>
+				<div class="admin-site-preview"><img data-site-icon-preview src="${escapeHtml(this.siteData.favicon || "/images/avatar.svg")}" alt="网站图标预览" /><div><strong data-site-title-preview>${escapeHtml(this.siteData.title)}</strong><small>浏览器标签页预览</small></div></div>
+				<div class="admin-appearance-divider"></div>
+				<label class="admin-appearance-field">默认字体<select data-global-font aria-label="全站默认字体" ${!this.appearanceReady ? "disabled" : ""}>${SITE_FONT_OPTIONS.map((font) => `<option value="${font.value}" ${this.appearanceFont === font.value ? "selected" : ""}>${font.label}</option>`).join("")}</select></label>
+				<div class="admin-appearance-preview site-font-scope" data-global-font-preview data-site-font="${this.appearanceFont}"><nav>主页 · 文章 · 动态 · 音乐 · 关于</nav><h3>山川湖海，把日子写成诗。</h3><p>水天一色，草长莺飞。记录生活里的小事，也收藏每一次心动。</p><small>2026.11.02 · 阅读全文 →</small></div>
+				<p class="admin-module-tip">保存后等待自动部署，所有访客即可看到新的网站名称、图标和字体。</p>
+			</div>`;
+		}
+
+		private renderProfile(error = "") {
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor) return;
+			editor.innerHTML = '<div class="admin-editor-topbar"><button class="admin-back-button" data-action="module-back" type="button">返回内容管理</button><span class="admin-save-state" role="status"></span><div class="admin-editor-actions"><button class="admin-primary-button" data-module-action="save" type="button">保存资料</button></div></div><div class="admin-module-editor admin-profile-editor"><div class="admin-module-heading"><div><p class="admin-eyebrow">PUBLIC PROFILE</p><h2>个人资料</h2><p>这里的信息会同步到首页、导航、动态、留言板和关于页面。</p></div></div><div class="admin-form-grid"><label>站主名称<input data-profile-field="name" /></label><label>身份/方向<input data-profile-field="role" /></label><label class="admin-field-wide">个人简介<textarea data-profile-field="bio" rows="3"></textarea></label><label class="admin-field-wide">头像地址<input data-profile-field="avatar" placeholder="头像路径或网址" /></label><label class="admin-field-wide admin-profile-avatar-upload">上传头像文件<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-profile-avatar-file /><small data-profile-avatar-status>支持 JPG、PNG、WebP 和 GIF，最大 8 MB。上传后还需点击保存资料。</small></label><label class="admin-field-wide">头像框地址<input data-profile-field="avatarFrame" placeholder="头像框路径或网址，可留空" /></label><label class="admin-field-wide admin-profile-avatar-upload">上传头像框文件<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-profile-frame-file /><small data-profile-frame-status>建议使用透明 PNG，上传后还需点击保存资料。</small></label><div class="admin-avatar-frame-settings admin-field-wide"><div class="admin-avatar-frame-preview" data-profile-avatar-preview><img data-profile-preview-avatar alt="头像预览" /><img data-profile-preview-frame alt="" aria-hidden="true" /></div><div class="admin-avatar-frame-controls"><label>头像框缩放 <output data-profile-frame-scale-output>100%</output><input type="range" min="0.5" max="1.8" step="0.01" data-profile-frame-scale /></label><label>水平移动 <output data-profile-frame-x-output>0%</output><input type="range" min="-35" max="35" step="1" data-profile-frame-x /></label><label>垂直移动 <output data-profile-frame-y-output>0%</output><input type="range" min="-35" max="35" step="1" data-profile-frame-y /></label></div></div><label class="admin-field-wide">技能（每行一项）<textarea data-profile-array="skills" rows="4"></textarea></label><label class="admin-field-wide">兴趣（每行一项）<textarea data-profile-array="interests" rows="4"></textarea></label></div><div class="admin-profile-links-heading"><strong>社交链接</strong><button class="admin-secondary-button" data-profile-link-add type="button">添加链接</button></div><div class="admin-profile-links" data-profile-links></div><p class="admin-module-tip">保存后会随 GitHub 自动部署。</p></div>';
+			const set = (selector: string, value: unknown) => {
+				const field = editor.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+				if (field) field.value = String(value ?? "");
+			};
+			set("[data-profile-field=name]", this.profileData.name);
+			set("[data-profile-field=role]", this.profileData.role);
+			set("[data-profile-field=bio]", this.profileData.bio);
+			set("[data-profile-field=avatar]", this.profileData.avatar);
+			set("[data-profile-field=avatarFrame]", this.profileData.avatarFrame);
+			set("[data-profile-frame-scale]", this.profileData.avatarFrameScale ?? 1);
+			set("[data-profile-frame-x]", this.profileData.avatarFrameX ?? 0);
+			set("[data-profile-frame-y]", this.profileData.avatarFrameY ?? 0);
+			const previewAvatar = editor.querySelector<HTMLImageElement>("[data-profile-preview-avatar]");
+			const previewFrame = editor.querySelector<HTMLImageElement>("[data-profile-preview-frame]");
+			if (previewAvatar) previewAvatar.src = String(this.profileData.avatar || "/images/avatar.svg");
+			if (previewFrame) previewFrame.src = String(this.profileData.avatarFrame || "");
+			this.updateAvatarFramePreview();
+			set("[data-profile-array=skills]", Array.isArray(this.profileData.skills) ? this.profileData.skills.join("\n") : "");
+			set("[data-profile-array=interests]", Array.isArray(this.profileData.interests) ? this.profileData.interests.join("\n") : "");
+			const links = editor.querySelector<HTMLElement>("[data-profile-links]");
+			const profileLinks = Array.isArray(this.profileData.links) ? this.profileData.links as Array<Record<string, unknown>> : [];
+			if (links) links.innerHTML = profileLinks.map((link, index) => '<div class="admin-profile-link-row" data-profile-link="' + index + '"><input data-link-field="name" value="' + escapeHtml(link.name) + '" placeholder="名称" /><input data-link-field="url" value="' + escapeHtml(link.url) + '" placeholder="https://…" /><input data-link-field="icon" value="' + escapeHtml(link.icon) + '" placeholder="图标名称" /><button type="button" data-profile-link-remove aria-label="删除链接">×</button></div>').join("");
+			const state = editor.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = error || (this.profileReady ? "个人资料" : "正在读取…");
+			if (!this.profileReady) editor.querySelectorAll("input, textarea, button[data-module-action], button[data-profile-link-add], button[data-profile-link-remove]").forEach((element) => ((element as HTMLInputElement).disabled = true));
+		}
+
+		private updateAvatarFramePreview() {
+			const preview = this.querySelector<HTMLElement>("[data-profile-avatar-preview]");
+			if (!preview) return;
+			const value = (selector: string, fallback: number) => {
+				const parsed = Number(this.querySelector<HTMLInputElement>(selector)?.value);
+				return Number.isFinite(parsed) ? parsed : fallback;
+			};
+			const scale = Math.min(1.8, Math.max(0.5, value("[data-profile-frame-scale]", 1)));
+			const x = Math.min(35, Math.max(-35, value("[data-profile-frame-x]", 0)));
+			const y = Math.min(35, Math.max(-35, value("[data-profile-frame-y]", 0)));
+			preview.style.setProperty("--admin-frame-scale", String(scale));
+			preview.style.setProperty("--admin-frame-x", `${x}%`);
+			preview.style.setProperty("--admin-frame-y", `${y}%`);
+			const scaleOutput = this.querySelector<HTMLOutputElement>("[data-profile-frame-scale-output]");
+			const xOutput = this.querySelector<HTMLOutputElement>("[data-profile-frame-x-output]");
+			const yOutput = this.querySelector<HTMLOutputElement>("[data-profile-frame-y-output]");
+			if (scaleOutput) scaleOutput.value = `${Math.round(scale * 100)}%`;
+			if (xOutput) xOutput.value = `${x}%`;
+			if (yOutput) yOutput.value = `${y}%`;
+		}
+
+		private renderBackgrounds(error = "") {
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor) return;
+			const scrollTop = editor.querySelector<HTMLElement>(".admin-module-editor")?.scrollTop || 0;
+			editor.innerHTML = `<div class="admin-editor-topbar">
+				<button class="admin-back-button" data-action="module-back" type="button">${icon("back")}<span>返回内容管理</span></button>
+				<span class="admin-save-state" role="status">${error ? "读取失败" : this.notice || (this.backgroundsReady ? "轮播配置" : "正在读取…")}</span>
+				<div class="admin-editor-actions"><button class="admin-secondary-button" data-background-action="add" type="button" ${!this.backgroundsReady || this.backgrounds.length >= 12 ? "disabled" : ""}>${icon("plus")}上传图片</button><button class="admin-primary-button" data-background-action="save" type="button" ${!this.backgroundsReady ? "disabled" : ""}>保存轮播</button></div>
+			</div>
+			<input class="admin-background-file" type="file" accept="image/jpeg,image/png,image/webp" data-background-file hidden />
+			<div class="admin-module-editor">
+				<div class="admin-module-heading"><div class="admin-module-heading-icon">${icon("home-backgrounds")}</div><div><p class="admin-eyebrow">HOME COVER</p><h2>首页背景</h2><p>按下方顺序轮播，第一张会在打开首页时显示。</p></div></div>
+				${error ? `<p class="admin-notice">${escapeHtml(error)}</p>` : ""}
+				${this.backgroundsReady ? `<p class="admin-background-hint">支持 JPG、PNG、WebP，单张不超过 12 MB。建议上传宽度至少 2560 像素的横图。</p>
+					<div class="admin-background-list">${this.backgrounds.map((image, index) => {
+						const preview = escapeHtml(this.backgroundPreviews.get(image.src) || image.src);
+						return `<section class="admin-background-item" data-background-index="${index}">
+							<div class="admin-background-previews"><div class="admin-background-desktop"><img src="${preview}" alt="第 ${index + 1} 张背景图桌面预览" style="object-position:${image.desktopX}% 46%" loading="lazy" /></div><div class="admin-background-mobile"><img src="${preview}" alt="第 ${index + 1} 张背景图手机预览" style="object-position:${image.mobileX}% center" loading="lazy" /></div></div>
+							<div class="admin-background-details"><strong>${index + 1}. ${escapeHtml(image.src.split("/").pop())}</strong><div class="admin-background-actions"><button type="button" data-background-action="up" data-index="${index}" aria-label="上移第 ${index + 1} 张" title="上移" ${index === 0 ? "disabled" : ""}>${icon("up")}</button><button type="button" data-background-action="down" data-index="${index}" aria-label="下移第 ${index + 1} 张" title="下移" ${index === this.backgrounds.length - 1 ? "disabled" : ""}>${icon("down")}</button><button type="button" data-background-action="replace" data-index="${index}" title="替换这张图片">替换</button><button type="button" data-background-action="remove" data-index="${index}" title="从轮播移除" ${this.backgrounds.length === 1 ? "disabled" : ""}>移除</button></div></div>
+							<div class="admin-background-position"><label>桌面焦点 <input type="range" min="0" max="100" value="${image.desktopX}" data-background-position="desktopX" data-index="${index}" /><output>${image.desktopX}%</output></label><label>手机焦点 <input type="range" min="0" max="100" value="${image.mobileX}" data-background-position="mobileX" data-index="${index}" /><output>${image.mobileX}%</output></label></div>
+						</section>`;
+					}).join("")}</div><p class="admin-background-hint">上传或替换后请保存轮播。保存会触发网站重新部署，部署完成后访客即可看到新图。</p>` : ""}
+			</div>`;
+			const scroller = editor.querySelector<HTMLElement>(".admin-module-editor");
+			if (scroller) scroller.scrollTop = scrollTop;
+		}
+
+		private async saveBackgrounds() {
+			if (!this.backgroundsReady || this.busy) return;
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在保存…";
+			try {
+				const response = await fetch("/api/admin/home-backgrounds", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ images: this.backgrounds, sha: this.dataSha }) });
+				const data = await response.json() as { saved?: boolean; sha?: string; error?: string };
+				if (!response.ok || !data.saved) throw new Error(data.error || "保存轮播失败。");
+				this.dataSha = data.sha || this.dataSha;
+				this.notice = "已保存，等待网站自动部署。";
+				if (state) state.textContent = this.notice;
+			} catch (error) { if (state) state.textContent = error instanceof Error ? error.message : "保存轮播失败。"; }
+			finally { this.setBusy(false); }
+		}
+
+		private async optimizeBackground(file: File): Promise<File> {
+			const bitmap = await createImageBitmap(file);
+			try {
+				const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+				const canvas = document.createElement("canvas");
+				canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+				canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+				const context = canvas.getContext("2d");
+				if (!context) return file;
+				context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+				const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
+				if (!blob || blob.type !== "image/webp" || blob.size >= file.size) return file;
+				return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".webp", { type: "image/webp" });
+			} finally {
+				bitmap.close();
+			}
+		}
+
+		private async uploadBackground(file: File, replaceIndex: number | null) {
+			if (!this.backgroundsReady || this.busy) return;
+			if (replaceIndex === null && this.backgrounds.length >= 12) return;
+			if (!file.size || file.size > 12 * 1024 * 1024) {
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "图片必须小于 12 MB。";
+				return;
+			}
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在上传图片…";
+			try {
+				let uploadFile = file;
+				try { uploadFile = await this.optimizeBackground(file); } catch { /* Unsupported images still use the original upload. */ }
+				const form = new FormData();
+				form.append("file", uploadFile);
+				const response = await fetch("/api/admin/home-backgrounds", { method: "POST", credentials: "same-origin", body: form });
+				const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
+				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
+				this.backgroundPreviews.set(data.url, URL.createObjectURL(uploadFile));
+				if (replaceIndex === null) this.backgrounds.push({ src: data.url, desktopX: 50, mobileX: 50 });
+				else this.backgrounds[replaceIndex] = { ...this.backgrounds[replaceIndex], src: data.url };
+				this.notice = "图片已上传，请保存轮播。";
+				this.renderBackgrounds();
+			} catch (error) { if (state) state.textContent = error instanceof Error ? error.message : "图片上传失败。"; }
+			finally { this.setBusy(false); }
+		}
+
+		private async saveAppearance() {
+			if (!this.appearanceReady || this.busy) return;
+			const title = this.querySelector<HTMLInputElement>("[data-site-title]")?.value.trim() || "";
+			const favicon = this.querySelector<HTMLInputElement>("[data-site-favicon]")?.value.trim() || "";
+			if (!title) {
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "网站名称不能为空。";
+				return;
+			}
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在保存…";
+			try {
+				const response = await fetch("/api/admin/appearance", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ font: this.appearanceFont, sha: this.dataSha }) });
+				const data = await response.json() as { saved?: boolean; sha?: string; error?: string };
+				if (!response.ok || !data.saved) throw new Error(data.error || "全站字体保存失败。");
+				const siteResponse = await fetch("/api/admin/site", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: { title, favicon }, sha: this.siteDataSha }) });
+				const siteResult = await siteResponse.json() as { saved?: boolean; site?: { title?: string; favicon?: string }; sha?: string; error?: string };
+				if (!siteResponse.ok || !siteResult.saved) throw new Error(siteResult.error || "站点设置保存失败。");
+				this.dataSha = data.sha || this.dataSha;
+				this.siteDataSha = siteResult.sha || this.siteDataSha;
+				this.siteData = { title, favicon };
+				if (state) state.textContent = "已保存，等待网站自动部署。";
+			} catch (error) { if (state) state.textContent = error instanceof Error ? error.message : "保存失败。"; }
+			finally { this.setBusy(false); }
+		}
+
+		private setList(html: string) {
+			const list = this.querySelector<HTMLElement>("[data-list]");
+			if (list) list.innerHTML = html;
+		}
+
+		private renderList() {
+			const list = this.querySelector<HTMLElement>("[data-list]");
+			if (!list || !this.items) return;
+			const query = this.querySelector<HTMLInputElement>("[data-content-search]")?.value.trim().toLowerCase() || "";
+			const status = this.querySelector<HTMLSelectElement>("[data-status-filter]")?.value;
+			const results = this.items.filter((item) => {
+				if (status && entryStatus(item) !== status) return false;
+				if (!query) return true;
+				return [item.title, item.body, item.category, item.date, ...item.tags].some((field) => field.toLowerCase().includes(query));
+			});
+			const count = this.querySelector("[data-result-count]");
+			if (count) count.textContent = query || status ? `匹配 ${results.length} / ${this.items.length} 条` : `共 ${results.length} 条`;
+			if (!this.items.length) {
+				list.innerHTML = `<div class="admin-list-empty"><strong>还没有内容</strong><span>点击上方“新建”开始写作。</span></div>`;
+				return;
+			}
+			if (!results.length) {
+				list.innerHTML = '<div class="admin-list-empty">没有匹配的内容<button class="admin-secondary-button" data-action="clear-filters" type="button">清除筛选</button></div>';
+				return;
+			}
+			list.innerHTML = results.map((item) => `<button class="admin-list-item ${this.current?.slug === item.slug ? "is-selected" : ""}" data-action="edit" data-slug="${escapeHtml(item.slug)}" type="button">
+					<span class="admin-list-item-icon">${this.kind === "posts" ? "✎" : "◉"}</span>
+				<span class="admin-list-item-copy"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.date || "暂无日期")} · <span class="admin-entry-status" data-state="${entryStatus(item)}">${statusLabels[entryStatus(item)]}</span></small></span>
+				<span class="admin-list-item-arrow">›</span>
+			</button>`).join("");
+		}
+
+		private renderEditor() {
+			const editor = this.querySelector<HTMLElement>("[data-editor]");
+			if (!editor) return;
+			if (!this.current) {
+				const label = this.kind === "posts" ? "文章" : "动态";
+				const drafts = this.items?.filter((item) => item.draft) || [];
+				editor.innerHTML = `<section class="admin-library-overview"><header><div><h2>${label}工作台</h2>
+					${this.items ? `<p>共 ${this.items.length} 条 · ${drafts.length} 条草稿</p>` : ""}</div>
+					<button class="admin-primary-button" data-action="new" type="button">${icon("plus")}新建${label}</button></header>
+					${drafts.length ? `<h3>继续写草稿</h3>${drafts.slice(0, 3).map((item) => `<button class="admin-draft-row" data-action="edit" data-slug="${escapeHtml(item.slug)}" type="button">${icon(this.kind)}<strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.date)}</small>${icon("back")}</button>`).join("")}` : ""}
+				</section>`;
+				return;
+			}
+			const item = this.current;
+			const isPost = this.kind === "posts";
+			editor.innerHTML = `<div class="admin-editor-topbar">
+					<button class="admin-back-button" data-action="cancel" type="button">${icon("back")}<span>返回${isPost ? "文章" : "动态"}</span></button>
+				<span class="admin-save-state" role="status">${this.notice ? escapeHtml(this.notice) : item.sha ? item.draft ? "草稿" : item.hidden ? "已隐藏" : "已发布" : "新建内容"}</span>
+				<div class="admin-editor-actions">
+					${item.sha ? `<button class="admin-icon-button admin-danger-button" data-action="delete" type="button" aria-label="删除内容" title="删除内容">${icon("trash")}</button>` : ""}
+					<button class="admin-secondary-button" data-editor-view="preview" type="button">${icon("eye")}预览</button>
+					<button class="admin-secondary-button" data-publish="false" type="submit" form="editor-form">保存草稿</button>
+					<button class="admin-primary-button" data-publish="true" type="submit" form="editor-form">发布</button>
+				</div>
+			</div>
+			<p class="admin-notice" ${this.notice ? "" : "hidden"}>${escapeHtml(this.notice)}</p>
+			<form id="editor-form" class="admin-editor-form ${isPost ? "" : "is-moment-editor"}">
+				<div class="admin-writing-surface">
+					${isPost ? `<input class="admin-title-input content-title site-font-scope" data-site-font="${this.appearanceFont}" data-title-font="${normalizeContentFont(item.titleFont)}" name="title" value="${escapeHtml(item.title)}" placeholder="在这里写标题…" aria-label="标题" required maxlength="160" />` : `<input type="hidden" name="title" value="${escapeHtml(item.title)}" />`}
+					<details class="admin-metadata">
+						<summary><span>${isPost ? "文章信息" : "动态信息"}</span><small>${isPost ? escapeHtml(item.category || "未分类") : "个人动态"} · ${escapeHtml(item.date || today())}</small><span class="admin-meta-chevron">⌄</span></summary>
+						<div class="admin-form-grid">
+					<label>Slug<input name="slug" value="${escapeHtml(item.slug)}" placeholder="留空自动生成" ${item.sha ? "readonly" : ""} /></label>
+						<label>${isPost ? "发布日期" : "动态日期"}<input name="date" type="date" value="${escapeHtml(item.date || today())}" required /></label>
+					${isPost ? `<label>分类<input name="category" value="${escapeHtml(item.category)}" placeholder="例如：生活" /></label><label>语言<input name="lang" value="${escapeHtml(item.lang)}" placeholder="zh-CN" /></label><label class="admin-field-wide">摘要<input name="description" value="${escapeHtml(item.description)}" placeholder="文章列表中显示的摘要" /></label><label class="admin-field-wide">封面地址<input name="image" value="${escapeHtml(item.image)}" placeholder="/images/cover.jpg 或 https://…" /></label><label class="admin-field-wide">标签<input name="tags" value="${escapeHtml(item.tags.join(", "))}" placeholder="多个标签用逗号分隔" /></label>` : ""}
+					<label class="admin-checkbox-field admin-field-wide"><input name="hidden" type="checkbox" ${item.hidden ? "checked" : ""} /><span><strong>隐藏这条内容</strong><small>隐藏后不会出现在公开页面，但原链接仍可访问。</small></span></label>
+						</div>
+					</details>
+					<div class="admin-composer-heading">
+						<div class="admin-font-controls">
+							${isPost ? `<label>标题字体<select name="titleFont" aria-label="标题字体">${CONTENT_FONT_OPTIONS.map((font) => `<option value="${font.value}" ${normalizeContentFont(item.titleFont) === font.value ? "selected" : ""}>${font.label}</option>`).join("")}</select></label>` : ""}
+							<label>正文字体<select name="bodyFont" aria-label="正文字体">${CONTENT_FONT_OPTIONS.map((font) => `<option value="${font.value}" ${normalizeContentFont(item.bodyFont) === font.value ? "selected" : ""}>${font.label}</option>`).join("")}</select></label>
+						</div>
+						<div class="admin-view-switch" role="group" aria-label="写作视图">
+							<button type="button" data-editor-view="edit" aria-pressed="true">编辑</button>
+							<button type="button" data-editor-view="split" aria-pressed="false">分屏</button>
+							<button type="button" data-editor-view="preview" aria-pressed="false">预览</button>
+						</div>
+					</div>
+				${isPost ? `<div class="admin-font-samples site-font-scope" data-site-font="${this.appearanceFont}" aria-label="字体效果示例"><span class="content-title" data-font-title-sample data-title-font="${normalizeContentFont(item.titleFont)}">水天一色 · 草长莺飞</span><span class="content-typography" data-font-body-sample data-body-font="${normalizeContentFont(item.bodyFont)}">把生活写成喜欢的样子。</span></div>` : ""}
+					<div class="admin-markdown-toolbar" role="toolbar" aria-label="Markdown 格式" data-format-toolbar>
+						${isPost ? '<label class="admin-document-import"><span>导入文档</span><input type="file" accept=".md,.markdown,.tex,.latex,application/pdf" data-document-file /></label>' : ""}
+						<button type="button" data-format="heading" title="二级标题" aria-label="二级标题">H₂</button>
+						<button type="button" data-format="bold" title="粗体" aria-label="粗体"><strong>B</strong></button>
+						<button type="button" data-format="italic" title="斜体" aria-label="斜体"><em>I</em></button>
+						<span class="admin-toolbar-divider"></span>
+						<button type="button" data-format="quote" title="引用" aria-label="引用">❝</button>
+						<button type="button" data-format="list" title="列表" aria-label="列表">☷</button>
+						<button type="button" data-format="link" title="插入链接" aria-label="插入链接">${icon("link")}</button>
+						<button type="button" data-format="code" title="\u4ee3\u7801" aria-label="\u4ee3\u7801">&lt;/&gt;</button>
+						<button type="button" data-format="image" title="\u56fe\u7247" aria-label="\u56fe\u7247">\u25a7</button>
+						<button type="button" data-format="table" title="\u8868\u683c" aria-label="\u8868\u683c">\u25a6</button>
+						<button type="button" data-format="rule" title="\u5206\u5272\u7ebf" aria-label="\u5206\u5272\u7ebf">\u2014</button>
+						<div class="admin-emoji-wrap"><button type="button" data-format="emoji" title="\u63d2\u5165\u8868\u60c5" aria-label="\u63d2\u5165\u8868\u60c5">\u263a</button><div class="admin-emoji-menu" data-emoji-menu hidden>${moodEmojis.map((emoji) => `<button type="button" data-emoji="${emoji}" aria-label="${emoji}">${emoji}</button>`).join("")}</div></div>
+					</div>
+					<div class="admin-composer" data-composer data-editor-view="edit">
+						<div class="admin-source-pane" data-source-pane>
+							<label class="admin-source-label" for="admin-body">${isPost ? "Markdown 正文" : "动态文字"}</label>
+							<textarea id="admin-body" class="admin-body-input" name="body" placeholder="${isPost ? "从这里开始写正文，支持 Markdown…" : "记录这一刻…"}" aria-label="正文（Markdown）" spellcheck="false">${escapeHtml(item.body)}</textarea>
+						</div>
+						<div class="admin-panel-resizer admin-composer-resizer" data-resize-panel="composer" role="separator" tabindex="0" aria-label="调整正文与预览宽度" aria-orientation="vertical" aria-controls="admin-body admin-preview" title="拖动调整正文与预览比例，双击恢复默认" hidden></div>
+						<section id="admin-preview" class="admin-preview-panel site-font-scope" data-site-font="${this.appearanceFont}" data-preview-pane aria-label="内容预览" tabindex="0" hidden>
+							<p class="admin-preview-warning" data-preview-warning role="status" hidden></p>
+							<header class="admin-preview-header">
+								<p class="admin-preview-meta" data-preview-meta></p>
+								<h1 class="content-title" data-preview-title></h1>
+								<p class="admin-preview-summary" data-preview-summary hidden></p>
+							</header>
+							<div class="admin-markdown-preview content-typography" data-markdown-preview></div>
+							${isPost ? "" : `<div class="admin-moment-preview-images" data-preview-images></div>`}
+							<p class="admin-preview-hint">实时预览 · 特殊组件与最终发布样式可能略有不同</p>
+						</section>
+					</div>
+					${isPost ? "" : `<div class="admin-moment-images"><div class="admin-moment-images-heading"><strong>动态图片</strong><span>最多 9 张，按添加顺序展示</span></div><div class="admin-moment-image-list" data-moment-images></div><input type="hidden" name="images" value="${escapeHtml(JSON.stringify(item.images || []))}" /><label class="admin-moment-upload">＋ 添加图片<input type="file" data-moment-files accept="image/jpeg,image/png,image/webp" multiple /></label><small data-moment-upload-status>每张图片不超过 8 MB</small></div>`}
+				</div>
+			</form>`;
+			this.setEditorView(this.editorView);
+			this.updateFontSelection();
+			if (!isPost) this.renderMomentImages();
+		}
+
+		private renderMomentImages() {
+			const field = this.querySelector<HTMLInputElement>("input[name='images']");
+			const list = this.querySelector<HTMLElement>("[data-moment-images]");
+			if (!field || !list) return;
+			const images = JSON.parse(field.value || "[]") as string[];
+			list.innerHTML = images.map((src, index) => `<div class="admin-moment-image"><img src="${escapeHtml(this.momentImagePreviews.get(src) || src)}" alt="动态图片 ${index + 1}" /><button type="button" data-moment-remove="${index}" aria-label="移除第 ${index + 1} 张图片" title="移除图片">×</button></div>`).join("");
+		}
+
+		private async uploadMomentImages(files: FileList) {
+			const field = this.querySelector<HTMLInputElement>("input[name='images']");
+			const input = this.querySelector<HTMLInputElement>("[data-moment-files]");
+			const status = this.querySelector<HTMLElement>("[data-moment-upload-status]");
+			if (!field || this.busy) return;
+			const selectedFiles = Array.from(files);
+			const images = JSON.parse(field.value || "[]") as string[];
+			if (images.length + selectedFiles.length > 9) { if (status) status.textContent = "最多上传 9 张图片。"; if (input) input.value = ""; return; }
+			if (selectedFiles.some((file) => !file.size || file.size > 8 * 1024 * 1024)) { if (status) status.textContent = "每张图片不能超过 8 MB。"; if (input) input.value = ""; return; }
+			this.setBusy(true);
+			try {
+				for (const file of selectedFiles) {
+					if (status) status.textContent = `正在上传 ${file.name}…`;
+					const form = new FormData();
+					form.append("file", file);
+					const response = await fetch("/api/admin/moment-images", { method: "POST", credentials: "same-origin", body: form });
+					const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
+					if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
+					this.momentImagePreviews.set(data.url, URL.createObjectURL(file));
+					images.push(data.url);
+					field.value = JSON.stringify(images);
+					this.renderMomentImages();
+				}
+				if (status) status.textContent = `已添加 ${images.length} 张图片，发布动态后可见。`;
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				if (this.editorView !== "edit") this.updatePreview();
+			} catch (error) {
+				if (status) status.textContent = error instanceof Error ? error.message : "图片上传失败。";
+			} finally {
+				if (input) input.value = "";
+				this.setBusy(false);
+			}
+		}
+
+		private updateFontSelection() {
+			const form = this.querySelector<HTMLFormElement>("#editor-form");
+			if (!form) return;
+			const fields = new FormData(form);
+			const titleFont = normalizeContentFont(fields.get("titleFont"));
+			const bodyFont = normalizeContentFont(fields.get("bodyFont"));
+			for (const element of this.querySelectorAll<HTMLElement>("[name='title'], [data-preview-title], [data-font-title-sample], [data-markdown-preview]")) {
+				element.dataset.titleFont = titleFont;
+			}
+			for (const element of this.querySelectorAll<HTMLElement>("[data-font-body-sample], [data-markdown-preview]")) {
+				element.dataset.bodyFont = bodyFont;
+			}
+		}
+
+		private setEditorView(view: EditorView) {
+			clearTimeout(this.previewTimer);
+			this.editorView = view;
+			const composer = this.querySelector<HTMLElement>("[data-composer]");
+			if (!composer) return;
+			composer.dataset.editorView = view;
+			this.querySelector("#editor-form")?.classList.toggle("is-split", view === "split");
+			const source = this.querySelector<HTMLElement>("[data-source-pane]");
+			const preview = this.querySelector<HTMLElement>("[data-preview-pane]");
+			const toolbar = this.querySelector<HTMLElement>("[data-format-toolbar]");
+			const divider = this.querySelector<HTMLElement>("[data-resize-panel='composer']");
+			if (source) source.hidden = view === "preview";
+			if (preview) preview.hidden = view === "edit";
+			if (toolbar) toolbar.hidden = view === "preview";
+			if (divider) divider.hidden = view !== "split";
+			for (const button of this.querySelectorAll<HTMLButtonElement>("button[data-editor-view]")) {
+				button.setAttribute("aria-pressed", String(button.dataset.editorView === view));
+			}
+			if (view !== "edit") this.updatePreview();
+			this.panelLayout?.refresh();
+		}
+
+		private updatePreview() {
+			const form = this.querySelector<HTMLFormElement>("#editor-form");
+			const preview = this.querySelector<HTMLElement>("[data-markdown-preview]");
+			if (!form || !preview || this.editorView === "edit") return;
+			const fields = new FormData(form);
+			const title = this.querySelector<HTMLElement>("[data-preview-title]");
+			this.updateFontSelection();
+			const meta = this.querySelector<HTMLElement>("[data-preview-meta]");
+			const summary = this.querySelector<HTMLElement>("[data-preview-summary]");
+			if (title) title.textContent = this.kind === "posts" ? String(fields.get("title") || "未命名内容") : "个人动态";
+			if (meta) meta.textContent = [fields.get("date"), this.kind === "posts" ? fields.get("category") : "个人动态"].filter(Boolean).join(" · ");
+			if (summary) {
+				summary.textContent = String(fields.get(this.kind === "posts" ? "description" : "excerpt") || "");
+				summary.hidden = !summary.textContent;
+			}
+			const body = String(fields.get("body") || "");
+			const previewImages = this.querySelector<HTMLElement>("[data-preview-images]");
+			if (previewImages) {
+				const images = JSON.parse(String(fields.get("images") || "[]")) as string[];
+				previewImages.innerHTML = images.map((src) => `<img src="${escapeHtml(this.momentImagePreviews.get(src) || src)}" alt="动态图片预览" />`).join("");
+			}
+			const warning = this.querySelector<HTMLElement>("[data-preview-warning]");
+			try {
+				const { html, warnings } = renderMarkdownPreview(body);
+				preview.innerHTML = body.trim() ? html : '<p class="admin-preview-empty">写下第一段文字，预览会显示在这里。</p>';
+				if (warning) {
+					warning.textContent = warnings.join("\n");
+					warning.hidden = warnings.length === 0;
+				}
+			} catch {
+				preview.textContent = body;
+				if (warning) {
+					warning.textContent = "暂时无法渲染预览，正文仍保留在编辑区，请检查格式后重试。";
+					warning.hidden = false;
+				}
+			}
+		}
+
+		private async handleSubmit(event: Event) {
+			event.preventDefault();
+			const form = event.target as HTMLFormElement;
+			if (form.id === "login-form") {
+				const password = new FormData(form).get("password");
+				this.setBusy(true);
+				try {
+					const response = await fetch("/api/admin/login", { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ password }) });
+					const data = await response.json() as { error?: string };
+					if (!response.ok) throw new Error(data.error || "登录失败。");
+					this.renderWorkspace();
+					await this.loadItems();
+				} catch (error) {
+					this.renderLogin(error instanceof Error ? error.message : "登录失败。");
+				} finally {
+					this.setBusy(false);
+				}
+				return;
+			}
+			if (form.id === "module-form") return;
+			if (form.id !== "editor-form" || this.busy) return;
+			const data = new FormData(form);
+			const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+			const body = String(data.get("body") || "");
+			const images = this.kind === "diary" ? JSON.parse(String(data.get("images") || "[]")) as string[] : [];
+			if (this.kind === "diary" && !body.trim() && !images.length) {
+				const notice = this.querySelector<HTMLElement>(".admin-notice");
+				if (notice) { notice.textContent = "请先填写文字或添加图片。"; notice.hidden = false; }
+				return;
+			}
+			const payload: Record<string, unknown> = {
+				title: this.kind === "posts" ? data.get("title") : body.replace(/[#*_`~>]/g, "").trim().slice(0, 60) || `图片动态 ${data.get("date")}`,
+				titleFont: normalizeContentFont(data.get("titleFont")),
+				bodyFont: normalizeContentFont(data.get("bodyFont")),
+				slug: this.kind === "diary" && !this.current?.sha && !String(data.get("slug") || "").trim() ? `moment-${Date.now()}` : data.get("slug"),
+				[this.kind === "posts" ? "published" : "date"]: data.get("date"),
+				...(this.kind === "diary" && this.current?.createdAt ? { createdAt: this.current.createdAt } : {}),
+				draft: submitter?.dataset.publish !== "true",
+				hidden: data.get("hidden") === "on",
+				updated: data.get("updated") || "",
+				tags: tagsFromInput(String(data.get("tags") || "")),
+				body,
+			};
+			if (this.kind === "posts") Object.assign(payload, { description: data.get("description"), image: data.get("image"), category: data.get("category"), lang: data.get("lang") });
+			else Object.assign(payload, { images, mood: "", moodLabel: "", excerpt: "", cover: "", pinned: false });
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在提交…";
+			try {
+				const editing = Boolean(this.current?.sha);
+				const slug = this.current?.slug || "";
+				const response = await fetch(editing ? `/api/admin/${this.kind}/${encodeURIComponent(slug)}` : `/api/admin/${this.kind}`, {
+					method: editing ? "PUT" : "POST",
+					headers: { "content-type": "application/json" },
+					credentials: "same-origin",
+					body: JSON.stringify(payload),
+				});
+				const result = await response.json() as Entry | { error?: string };
+				if (!response.ok || !("slug" in result)) throw new Error((result as { error?: string }).error || "保存失败。");
+				this.current = result;
+				this.notice = "已保存，Cloudflare Pages 会自动构建网站。";
+				this.renderEditor();
+				await this.loadItems();
+			} catch (error) {
+				this.notice = error instanceof Error ? error.message : "保存失败。";
+				if (state) state.textContent = "保存失败";
+				const notice = this.querySelector<HTMLElement>(".admin-notice");
+				if (notice) {
+					notice.textContent = this.notice;
+					notice.hidden = false;
+				}
+			} finally {
+				this.setBusy(false);
+			}
+		}
+
+		private handleInput(event: Event) {
+			if (!(event.target instanceof Element)) return;
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-document-file]")) {
+				if (event.type === "change" && event.target.files?.[0]) void this.importDocument(event.target.files[0]);
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-profile-avatar-file]")) {
+				if (event.type === "change" && event.target.files?.[0]) void this.uploadProfileAvatar(event.target.files[0]);
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-profile-frame-file]")) {
+				if (event.type === "change" && event.target.files?.[0]) void this.uploadProfileAvatar(event.target.files[0], "frame");
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-site-icon-file]")) {
+				if (event.type === "change" && event.target.files?.[0]) void this.uploadSiteIcon(event.target.files[0]);
+				return;
+			}
+			if (event.target.matches("[data-content-search], [data-status-filter]")) {
+				this.renderList();
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-moment-files]")) {
+				if (event.type === "change" && event.target.files?.length) void this.uploadMomentImages(event.target.files);
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-album-file]")) {
+				if (event.type === "change" && event.target.files?.[0]) {
+					const card = event.target.closest<HTMLElement>("[data-admin-album]");
+					if (card) void this.uploadAlbumImage(event.target.files[0], card);
+				}
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-background-file]")) {
+				if (event.type !== "change") return;
+				const file = event.target.files?.[0];
+				const index = event.target.dataset.replaceIndex;
+				if (file) void this.uploadBackground(file, index === undefined ? null : Number(index));
+				return;
+			}
+			if (event.target instanceof HTMLInputElement && event.target.matches("[data-background-position]")) {
+				const index = Number(event.target.dataset.index);
+				const field = event.target.dataset.backgroundPosition;
+				const image = this.backgrounds[index];
+				if (!image || (field !== "desktopX" && field !== "mobileX")) return;
+				image[field] = Number(event.target.value);
+				const item = event.target.closest<HTMLElement>("[data-background-index]");
+				const preview = item?.querySelector<HTMLImageElement>(field === "desktopX" ? ".admin-background-desktop img" : ".admin-background-mobile img");
+				if (preview) preview.style.objectPosition = field === "desktopX" ? `${image[field]}% 46%` : `${image[field]}% center`;
+				const output = event.target.parentElement?.querySelector("output");
+				if (output) output.textContent = `${image[field]}%`;
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (event.target instanceof HTMLSelectElement && event.target.matches("[data-global-font]")) {
+				this.appearanceFont = normalizeSiteFont(event.target.value);
+				const preview = this.querySelector<HTMLElement>("[data-global-font-preview]");
+				if (preview) preview.dataset.siteFont = this.appearanceFont;
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (this.module === "appearance" && event.target.matches("[data-site-title], [data-site-favicon]")) {
+				const title = this.querySelector<HTMLInputElement>("[data-site-title]")?.value.trim() || "";
+				const favicon = this.querySelector<HTMLInputElement>("[data-site-favicon]")?.value.trim() || "";
+				this.siteData = { title, favicon };
+				const titlePreview = this.querySelector<HTMLElement>("[data-site-title-preview]");
+				if (titlePreview) titlePreview.textContent = title || "未命名网站";
+				const iconPreview = this.querySelector<HTMLImageElement>("[data-site-icon-preview]");
+				if (iconPreview) iconPreview.src = favicon || "/images/avatar.svg";
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (event.target.closest("[data-module-source]")) {
+				if (this.module === "music") this.updateMusicCoverOptions();
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (this.module === "profile" && event.target.matches("[data-profile-field=avatar], [data-profile-field=avatarFrame], [data-profile-frame-scale], [data-profile-frame-x], [data-profile-frame-y]")) {
+				if (event.target.matches("[data-profile-field=avatar], [data-profile-field=avatarFrame]")) {
+					const preview = this.querySelector<HTMLImageElement>(event.target.matches("[data-profile-field=avatar]") ? "[data-profile-preview-avatar]" : "[data-profile-preview-frame]");
+					if (preview) preview.src = (event.target as HTMLInputElement).value || (event.target.matches("[data-profile-field=avatar]") ? "/images/avatar.svg" : "");
+				}
+				this.updateAvatarFramePreview();
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (this.module === "profile" && event.target.matches("[data-profile-field], [data-profile-array], [data-link-field]")) {
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (this.module === "albums" && event.target.matches("[data-album-photo-field], [data-album-field], [data-albums-hero]")) {
+				const card = event.target.closest<HTMLElement>("[data-admin-album]");
+				if (card && event.target.matches("[data-album-photo-field], [data-album-field=images], [data-album-field=dates]")) this.renderAlbumPhotoPreview(card);
+				if (card && event.target.matches("[data-album-field=cover]")) {
+					const value = (event.target as HTMLInputElement).value.trim();
+					const preview = card.querySelector<HTMLElement>("[data-album-cover-preview]");
+					if (preview) preview.innerHTML = value ? `<img src="${escapeHtml(value)}" alt="相册封面预览" loading="lazy" />` : "暂无封面";
+				}
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (!event.target.closest("#editor-form")) return;
+			if (event.target.matches("select[name='titleFont'], select[name='bodyFont']")) this.updateFontSelection();
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "未保存";
+			const notice = this.querySelector<HTMLElement>(".admin-notice");
+			if (notice) notice.hidden = true;
+			if (this.editorView !== "edit") {
+				clearTimeout(this.previewTimer);
+				this.previewTimer = setTimeout(() => this.updatePreview(), 160);
+			}
+		}
+
+		private async importDocument(file: File) {
+			const status = this.querySelector<HTMLElement>(".admin-save-state");
+			const extension = file.name.split(".").pop()?.toLowerCase();
+			if (extension === "pdf") {
+				void this.importPdfDocument(file);
+				return;
+			}
+			if (!extension || !["md", "markdown", "tex", "latex"].includes(extension)) return;
+			try {
+				const source = await file.text();
+				const markdown = extension === "tex" || extension === "latex" ? source.replace(/%.*$/gm, "").replace(/\\documentclass(?:\[[^\]]*\])?\{[^}]+\}/g, "").replace(/\\(begin|end)\{document\}/g, "").replace(/\\maketitle/g, "").replace(/\\section\*?\{([^}]+)\}/g, "## $1").replace(/\\subsection\*?\{([^}]+)\}/g, "### $1").replace(/\\textbf\{([^}]+)\}/g, "**$1**").replace(/\\emph\{([^}]+)\}/g, "*$1*").replace(/\\begin\{equation\}([\s\S]*?)\\end\{equation\}/g, "\\n$$$1$$\\n").replace(/\\\\/g, "\n").trim() : source;
+				const area = this.querySelector<HTMLTextAreaElement>(".admin-body-input");
+				if (!area) return;
+				area.value = markdown;
+				const title = file.name.replace(/\.(md|markdown|tex|latex)$/i, "");
+				const titleInput = this.querySelector<HTMLInputElement>("input[name=title]");
+				if (titleInput && !titleInput.value.trim()) titleInput.value = title;
+				area.dispatchEvent(new Event("input", { bubbles: true }));
+				if (status) status.textContent = "文档已导入，已转换为 Markdown，请检查公式和图片路径后保存。";
+			} catch { if (status) status.textContent = "文档读取失败，请检查文件格式。"; }
+		}
+
+		private async importPdfDocument(file: File) {
+			const status = this.querySelector<HTMLElement>(".admin-save-state");
+			const area = this.querySelector<HTMLTextAreaElement>(".admin-body-input");
+			if (!area) return;
+			try {
+				if (status) status.textContent = "正在读取 PDF…";
+				const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+				pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
+				const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+				const pageTexts: string[] = [];
+				for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+					const page = await pdf.getPage(pageNumber);
+					const content = await page.getTextContent();
+					const items = content.items.filter((item): item is typeof item & { str: string; transform: number[] } => "str" in item && "transform" in item && typeof item.str === "string" && Array.isArray(item.transform));
+					const lines: { y: number; x: number; text: string }[] = [];
+					for (const item of items) {
+						const y = item.transform[5] || 0;
+						const x = item.transform[4] || 0;
+						const line = lines.find((candidate) => Math.abs(candidate.y - y) < 2.5);
+						if (line) line.text += `${line.text && !line.text.endsWith(" ") ? " " : ""}${item.str}`;
+						else lines.push({ y, x, text: item.str });
+					}
+					pageTexts.push(lines.sort((a, b) => b.y - a.y || a.x - b.x).map((line) => line.text.trim()).filter(Boolean).join("\n"));
+					page.cleanup();
+				}
+				const markdown = pageTexts.filter(Boolean).join("\n\n---\n\n").trim();
+				if (!markdown) throw new Error("PDF 中没有可提取的文字。");
+				area.value = markdown;
+				const titleInput = this.querySelector<HTMLInputElement>("input[name=title]");
+				if (titleInput && !titleInput.value.trim()) titleInput.value = file.name.replace(/\.pdf$/i, "");
+				area.dispatchEvent(new Event("input", { bubbles: true }));
+				if (status) status.textContent = `PDF 已导入 ${pdf.numPages} 页，已转换为 Markdown，请检查排版后保存。`;
+			} catch { if (status) status.textContent = "文档读取失败，请检查文件格式。"; }
+		}
+
+		private async saveAlbums() {
+			if (this.busy || !this.albumsReady) return;
+			const hero = this.querySelector<HTMLInputElement>("[data-albums-hero]")?.value.trim() || "";
+			const card = this.querySelector<HTMLElement>("[data-admin-album]");
+			if (!card) return;
+			const photoRows = this.readAlbumPhotoRows(card);
+			const updated: AdminAlbum = {
+				id: card.querySelector<HTMLInputElement>("[data-album-field=id]")?.value.trim() || `album-${this.selectedAlbumIndex + 1}`,
+				title: card.querySelector<HTMLInputElement>("[data-album-field=title]")?.value.trim() || "未命名相册",
+				description: card.querySelector<HTMLInputElement>("[data-album-field=description]")?.value.trim() || "",
+				cover: card.querySelector<HTMLInputElement>("[data-album-field=cover]")?.value.trim() || "",
+				images: photoRows.images,
+				dates: photoRows.dates,
+				tone: card.querySelector<HTMLSelectElement>("[data-album-field=tone]")?.value || "rose",
+			};
+			const albums = [...this.albumsData.albums];
+			albums[this.selectedAlbumIndex] = updated;
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在保存…";
+			try {
+				const response = await fetch("/api/admin/albums", { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ hero, albums, sha: this.dataSha }) });
+				const data = await response.json() as { saved?: boolean; sha?: string; error?: string };
+				if (!response.ok || !data.saved) throw new Error(data.error || "相册保存失败。");
+				this.dataSha = data.sha || this.dataSha;
+				this.albumsData = { hero, albums };
+				this.renderAlbumSidebar();
+				this.notice = "已保存，Cloudflare Pages 会自动构建网站。";
+				if (state) state.textContent = "已保存";
+			} catch (error) {
+				if (state) state.textContent = error instanceof Error ? error.message : "相册保存失败。";
+			} finally { this.setBusy(false); }
+		}
+
+		private async uploadAlbumImage(file: File, card: HTMLElement) {
+			const status = card.querySelector<HTMLElement>("[data-album-upload-status]");
+			if (!file.size || file.size > 8 * 1024 * 1024) { if (status) status.textContent = "图片不能超过 8 MB。"; return; }
+			if (status) status.textContent = "正在上传…";
+			const form = new FormData();
+			form.append("file", file);
+			try {
+				const response = await fetch("/api/admin/moment-images", { method: "POST", credentials: "same-origin", body: form });
+				const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
+				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
+				const cover = card.querySelector<HTMLInputElement>("[data-album-field=cover]");
+				const list = card.querySelector<HTMLElement>("[data-album-photo-rows]");
+				if (list) {
+					list.querySelector("[data-album-photo-empty]")?.remove();
+					list.insertAdjacentHTML("beforeend", this.albumPhotoRow(data.url, "", list.querySelectorAll("[data-album-photo-row]").length));
+				}
+				if (cover && !cover.value.trim()) cover.value = data.url;
+				this.renderAlbumPhotoPreview(card);
+				const coverPreview = card.querySelector<HTMLElement>("[data-album-cover-preview]");
+				if (coverPreview) coverPreview.innerHTML = `<img src="${escapeHtml(cover?.value || data.url)}" alt="相册封面预览" loading="lazy" />`;
+				if (status) status.textContent = "上传成功，保存相册后生效。";
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+			} catch (error) { if (status) status.textContent = error instanceof Error ? error.message : "图片上传失败。"; }
+		}
+
+		private async saveModule() {
+			if (this.module === "home-backgrounds") { await this.saveBackgrounds(); return; }
+			if (this.module === "appearance") { await this.saveAppearance(); return; }
+			if (this.module === "profile") { await this.saveProfile(); return; }
+			if (this.module === "albums") { await this.saveAlbums(); return; }
+			if (!this.module || this.busy) return;
+			const area = this.querySelector<HTMLTextAreaElement>("[data-module-source]");
+			if (!area || !area.value.trim()) return;
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在保存…";
+			try {
+				const response = await fetch(`/api/admin/${this.module}`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					credentials: "same-origin",
+					body: JSON.stringify({ source: area.value, sha: this.dataSha }),
+				});
+				const data = await response.json() as { saved?: boolean; sha?: string; error?: string };
+				if (!response.ok || !data.saved) throw new Error(data.error || "保存配置失败。");
+				this.dataSha = data.sha || this.dataSha;
+				this.notice = "已保存，Cloudflare Pages 会自动构建网站。";
+				if (state) state.textContent = "已保存";
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "保存配置失败。";
+				if (state) state.textContent = message;
+			} finally {
+				this.setBusy(false);
+			}
+		}
+
+		private async saveProfile() {
+			if (this.busy || !this.profileReady) return;
+			const value = (selector: string) => this.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)?.value.trim() || "";
+			const numberValue = (selector: string, fallback: number) => {
+				const parsed = Number(this.querySelector<HTMLInputElement>(selector)?.value);
+				return Number.isFinite(parsed) ? parsed : fallback;
+			};
+			const links = [...this.querySelectorAll<HTMLElement>("[data-profile-link]")].map((row) => ({
+				name: row.querySelector<HTMLInputElement>("[data-link-field=name]")?.value.trim() || "",
+				url: row.querySelector<HTMLInputElement>("[data-link-field=url]")?.value.trim() || "",
+				icon: row.querySelector<HTMLInputElement>("[data-link-field=icon]")?.value.trim() || "material-symbols:link-rounded",
+			})).filter((link) => link.name && link.url);
+			const profile = {
+				name: value("[data-profile-field=name]"), role: value("[data-profile-field=role]"), bio: value("[data-profile-field=bio]"), avatar: value("[data-profile-field=avatar]"), avatarFrame: value("[data-profile-field=avatarFrame]"), avatarFrameScale: numberValue("[data-profile-frame-scale]", 1), avatarFrameX: numberValue("[data-profile-frame-x]", 0), avatarFrameY: numberValue("[data-profile-frame-y]", 0),
+				skills: value("[data-profile-array=skills]").split("\n").map((item) => item.replaceAll("\r", "").trim()).filter(Boolean),
+				interests: value("[data-profile-array=interests]").split("\n").map((item) => item.replaceAll("\r", "").trim()).filter(Boolean), links,
+			};
+			this.setBusy(true);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			if (state) state.textContent = "正在保存…";
+			try {
+				const response = await fetch("/api/admin/profile", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ profile, sha: this.dataSha }) });
+				const data = await response.json() as { saved?: boolean; sha?: string; error?: string };
+				if (!response.ok || !data.saved) throw new Error(data.error || "个人资料保存失败。");
+				this.profileData = profile; this.dataSha = data.sha || this.dataSha; this.notice = "已保存，等待网站自动部署。";
+				if (state) state.textContent = this.notice;
+			} catch (error) { if (state) state.textContent = error instanceof Error ? error.message : "个人资料保存失败。"; }
+			finally { this.setBusy(false); }
+		}
+
+		private async uploadProfileAvatar(file: File, kind: "avatar" | "frame" = "avatar") {
+			if (this.module !== "profile" || this.busy || !this.profileReady) return;
+			const isFrame = kind === "frame";
+			const status = this.querySelector<HTMLElement>(isFrame ? "[data-profile-frame-status]" : "[data-profile-avatar-status]");
+			if (!file.size || file.size > 8 * 1024 * 1024) {
+				if (status) status.textContent = `${isFrame ? "头像框" : "头像"}文件不能超过 8 MB。`;
+				return;
+			}
+			this.setBusy(true);
+			if (status) status.textContent = `正在上传${isFrame ? "头像框" : "头像"}…`;
+			try {
+				const form = new FormData();
+				form.append("file", file);
+				if (isFrame) form.append("kind", "frame");
+				const response = await fetch("/api/admin/profile-avatar", { method: "POST", credentials: "same-origin", body: form });
+				const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
+				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || `${isFrame ? "头像框" : "头像"}上传失败。`);
+				const field = this.querySelector<HTMLInputElement>(isFrame ? "[data-profile-field=avatarFrame]" : "[data-profile-field=avatar]");
+				if (field) {
+					field.value = data.url;
+					field.dispatchEvent(new Event("input", { bubbles: true }));
+				}
+				if (status) status.textContent = `${isFrame ? "头像框" : "头像"}已上传，请点击“保存资料”发布。`;
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+			} catch (error) {
+				if (status) status.textContent = error instanceof Error ? error.message : `${isFrame ? "头像框" : "头像"}上传失败。`;
+			} finally {
+				const input = this.querySelector<HTMLInputElement>(isFrame ? "[data-profile-frame-file]" : "[data-profile-avatar-file]");
+				if (input) input.value = "";
+				this.setBusy(false);
+			}
+		}
+
+		private async uploadSiteIcon(file: File) {
+			if (this.module !== "appearance" || this.busy || !this.appearanceReady) return;
+			const status = this.querySelector<HTMLElement>("[data-site-icon-status]");
+			if (!file.size || file.size > 8 * 1024 * 1024) {
+				if (status) status.textContent = "网站图标文件不能超过 8 MB。";
+				return;
+			}
+			this.setBusy(true);
+			if (status) status.textContent = "正在上传网站图标…";
+			try {
+				const form = new FormData();
+				form.append("file", file);
+				form.append("kind", "icon");
+				const response = await fetch("/api/admin/profile-avatar", { method: "POST", credentials: "same-origin", body: form });
+				const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
+				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "网站图标上传失败。");
+				const field = this.querySelector<HTMLInputElement>("[data-site-favicon]");
+				if (field) {
+					field.value = data.url;
+					field.dispatchEvent(new Event("input", { bubbles: true }));
+				}
+				if (status) status.textContent = "网站图标已上传，请点击“保存设置”发布。";
+			} catch (error) {
+				if (status) status.textContent = error instanceof Error ? error.message : "网站图标上传失败。";
+			} finally {
+				const input = this.querySelector<HTMLInputElement>("[data-site-icon-file]");
+				if (input) input.value = "";
+				this.setBusy(false);
+			}
+		}
+
+		private async uploadAudio() {
+			if (this.module !== "music" || this.busy) return;
+			const input = this.querySelector<HTMLInputElement>("[data-audio-file]");
+			const file = input?.files?.[0];
+			const status = this.querySelector<HTMLElement>("[data-upload-status]");
+			if (!file) {
+				if (status) status.textContent = "请选择音频文件。";
+				return;
+			}
+			this.setBusy(true);
+			if (status) status.textContent = "正在上传…";
+			try {
+				const form = new FormData();
+				form.append("file", file);
+				const response = await fetch("/api/admin/music", { method: "POST", credentials: "same-origin", body: form });
+				const data = await response.json() as { uploaded?: boolean; url?: string; name?: string; error?: string };
+				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "音频上传失败。");
+				const area = this.querySelector<HTMLTextAreaElement>("[data-module-source]");
+				if (area) {
+					const title = file.name.replace(/\.[^.]+$/, "");
+					area.value = `${area.value.trimEnd()}\n---\ntitle: ${title}\nartist: 未知歌手\nurl: ${data.url}\n---\n`.trimStart();
+					area.dispatchEvent(new Event("input", { bubbles: true }));
+				}
+				if (status) status.textContent = `已上传 ${data.name || file.name}，请保存配置。`;
+				this.updateMusicCoverOptions();
+			} catch (error) {
+				if (status) status.textContent = error instanceof Error ? error.message : "音频上传失败。";
+			} finally {
+				this.setBusy(false);
+			}
+		}
+
+		private updateMusicCoverOptions() {
+			const area = this.querySelector<HTMLTextAreaElement>("[data-module-source]");
+			const select = this.querySelector<HTMLSelectElement>("[data-cover-track]");
+			if (!area || !select) return;
+			const selectedTitle = select.selectedOptions[0]?.textContent;
+			const selectedIndex = select.selectedIndex;
+			const blocks = musicBlocks(area.value);
+			select.replaceChildren(...blocks.map((block, index) => new Option(block.title, String(index))));
+			const matchingIndex = blocks.findIndex((block) => block.title === selectedTitle);
+			select.selectedIndex = matchingIndex >= 0 ? matchingIndex : Math.min(Math.max(selectedIndex, 0), blocks.length - 1);
+		}
+
+		private async uploadMusicCover() {
+			if (this.module !== "music" || this.busy) return;
+			const input = this.querySelector<HTMLInputElement>("[data-cover-file]");
+			const select = this.querySelector<HTMLSelectElement>("[data-cover-track]");
+			const area = this.querySelector<HTMLTextAreaElement>("[data-module-source]");
+			const status = this.querySelector<HTMLElement>("[data-cover-status]");
+			const file = input?.files?.[0];
+			const selected = Number(select?.value);
+			if (!file || !area || !select || !Number.isInteger(selected) || !musicBlocks(area.value)[selected]) {
+				if (status) status.textContent = "请选择歌曲和封面图片。";
+				return;
+			}
+			this.setBusy(true);
+			if (status) status.textContent = "正在上传封面…";
+			try {
+				const form = new FormData();
+				form.append("kind", "cover");
+				form.append("file", file);
+				const response = await fetch("/api/admin/music", { method: "POST", credentials: "same-origin", body: form });
+				const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
+				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "封面上传失败。");
+				const block = musicBlocks(area.value)[selected];
+				if (!block) throw new Error("歌曲已变化，请重新选择并填写封面路径。");
+				const previous = area.value.slice(block.start, block.end);
+				const updated = /^[ \t]*cover:[^\r\n]*$/m.test(previous)
+					? previous.replace(/^[ \t]*cover:[^\r\n]*$/m, `cover: ${data.url}`)
+					: `${previous.trimEnd()}\ncover: ${data.url}\n`;
+				area.setRangeText(updated, block.start, block.end, "end");
+				area.dispatchEvent(new Event("input", { bubbles: true }));
+				if (status) status.textContent = "封面已填入歌单，请点击“保存配置”发布。";
+				if (input) input.value = "";
+			} catch (error) {
+				if (status) status.textContent = error instanceof Error ? error.message : "封面上传失败。";
+			} finally {
+				this.setBusy(false);
+			}
+		}
+
+		private insertMarkdown(format: string) {
+			const area = this.querySelector<HTMLTextAreaElement>(".admin-body-input");
+			if (!area) return;
+			const start = area.selectionStart;
+			const end = area.selectionEnd;
+			const selected = area.value.slice(start, end);
+			const snippets: Record<string, string> = {
+				heading: `## ${selected || "标题"}`,
+				bold: `**${selected || "加粗文字"}**`,
+				italic: `*${selected || "斜体文字"}*`,
+				quote: `> ${selected || "引用内容"}`,
+				list: `- ${selected || "列表项"}`,
+				link: `[${selected || "链接文字"}](https://)`,
+				code: `\`\`\`\n${selected || "const hello = \"world\";"}\n\`\`\``,
+				image: `![${selected || "????"}](/images/example.jpg)`,
+				table: `| ?? | ?? |\n| --- | --- |\n| ${selected || "??"} | ?? |`,
+				rule: "\n---\n",
+			};
+			if (!snippets[format]) return;
+			area.setRangeText(snippets[format], start, end, "end");
+			area.focus();
+			area.dispatchEvent(new Event("input", { bubbles: true }));
+		}
+
+		private toggleEmojiMenu(button: HTMLButtonElement) {
+			const menu = button.parentElement?.querySelector<HTMLElement>("[data-emoji-menu]");
+			if (menu) menu.hidden = !menu.hidden;
+		}
+
+		private chooseEmoji(value: string, button?: HTMLButtonElement) {
+			const moodInput = this.querySelector<HTMLInputElement>("input[name='mood']");
+			const moodPicker = this.querySelector<HTMLElement>("[data-mood-picker]");
+			if (moodPicker && button?.closest("[data-mood-picker]")) {
+				if (moodInput) moodInput.value = value;
+				moodPicker.querySelector<HTMLElement>("[data-emoji-menu]")?.setAttribute("hidden", "true");
+				moodInput?.dispatchEvent(new Event("input", { bubbles: true }));
+				return;
+			}
+			const area = this.querySelector<HTMLTextAreaElement>(".admin-body-input");
+			if (!area) return;
+			area.setRangeText(value, area.selectionStart, area.selectionEnd, "end");
+			area.focus();
+			area.dispatchEvent(new Event("input", { bubbles: true }));
+			this.querySelector<HTMLElement>("[data-emoji-menu]")?.setAttribute("hidden", "true");
+		}
+
+		private async handleClick(event: Event) {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const button = target.closest<HTMLButtonElement>("button[data-action], button[data-kind], button[data-module], button[data-module-action], button[data-background-action], button[data-album-action], button[data-album-select], button[data-album-image-add], button[data-album-image-remove], button[data-format], button[data-emoji], button[data-editor-view], button[data-moment-remove], button[data-profile-link-add], button[data-profile-link-remove]");
+			if (!button || this.busy) return;
+			if (button.dataset.albumSelect !== undefined) {
+				const index = Number(button.dataset.index);
+				if (!Number.isInteger(index) || index < 0 || index >= this.albumsData.albums.length) return;
+				this.selectedAlbumIndex = index;
+				this.notice = "";
+				this.renderAlbumSidebar();
+				this.renderAlbums();
+				return;
+			}
+			if (button.dataset.albumImageAdd !== undefined) {
+				const card = button.closest<HTMLElement>("[data-admin-album]");
+				const list = card?.querySelector<HTMLElement>("[data-album-photo-rows]");
+				if (!card || !list) return;
+				list.querySelector("[data-album-photo-empty]")?.remove();
+				const index = list.querySelectorAll("[data-album-photo-row]").length;
+				list.insertAdjacentHTML("beforeend", this.albumPhotoRow("", "", index));
+				this.renderAlbumPhotoPreview(card);
+				list.querySelectorAll<HTMLInputElement>("[data-album-photo-field=image]")[index]?.focus();
+				this.notice = "未保存";
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (button.dataset.albumImageRemove !== undefined) {
+				const card = button.closest<HTMLElement>("[data-admin-album]");
+				if (!card) return;
+				const index = Number(button.dataset.index);
+				const row = button.closest<HTMLElement>("[data-album-photo-row]") || (Number.isInteger(index) ? card.querySelectorAll<HTMLElement>("[data-album-photo-row]")[index] : null);
+				if (!row) return;
+				const image = row.querySelector<HTMLInputElement>("[data-album-photo-field=image]")?.value.trim() || "";
+				const date = row.querySelector<HTMLInputElement>("[data-album-photo-field=date]")?.value.trim() || "";
+				const label = date || image || "这张照片";
+				if (!window.confirm(`确定删除“${label}”吗？`)) return;
+				row.remove();
+				const list = card.querySelector<HTMLElement>("[data-album-photo-rows]");
+				if (list && !list.querySelector("[data-album-photo-row]")) list.innerHTML = `<p class="admin-album-photo-empty" data-album-photo-empty>还没有照片，点击“新增照片”开始添加。</p>`;
+				this.renderAlbumPhotoPreview(card);
+				this.notice = "未保存";
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (button.matches("[data-profile-link-add]")) {
+				const links = this.querySelector<HTMLElement>("[data-profile-links]");
+				if (!links || links.children.length >= 8) return;
+				links.insertAdjacentHTML("beforeend", `<div class="admin-profile-link-row" data-profile-link="${links.children.length}"><input data-link-field="name" placeholder="名称" /><input data-link-field="url" placeholder="https://…" /><input data-link-field="icon" value="material-symbols:link-rounded" placeholder="图标名称" /><button type="button" data-profile-link-remove aria-label="删除链接">×</button></div>`);
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (button.matches("[data-profile-link-remove]")) {
+				button.closest("[data-profile-link]")?.remove();
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (button.dataset.momentRemove !== undefined) {
+				const field = this.querySelector<HTMLInputElement>("input[name='images']");
+				if (!field) return;
+				const images = JSON.parse(field.value || "[]") as string[];
+				images.splice(Number(button.dataset.momentRemove), 1);
+				field.value = JSON.stringify(images);
+				this.renderMomentImages();
+				if (this.editorView !== "edit") this.updatePreview();
+				const state = this.querySelector<HTMLElement>(".admin-save-state");
+				if (state) state.textContent = "未保存";
+				return;
+			}
+			if (button.dataset.backgroundAction) {
+				const action = button.dataset.backgroundAction;
+				if (action === "save") { await this.saveBackgrounds(); return; }
+				if (action === "add" || action === "replace") {
+					const input = this.querySelector<HTMLInputElement>("[data-background-file]");
+					if (input) {
+						input.value = "";
+						if (action === "replace") input.dataset.replaceIndex = button.dataset.index || "0";
+						else delete input.dataset.replaceIndex;
+						input.click();
+					}
+					return;
+				}
+				const index = Number(button.dataset.index);
+				if (!Number.isInteger(index) || index < 0 || index >= this.backgrounds.length) return;
+				if (action === "remove" && this.backgrounds.length > 1) {
+					this.backgrounds.splice(index, 1);
+				} else if (action === "up" && index > 0) {
+					const [image] = this.backgrounds.splice(index, 1);
+					this.backgrounds.splice(index - 1, 0, image);
+				} else if (action === "down" && index < this.backgrounds.length - 1) {
+					const [image] = this.backgrounds.splice(index, 1);
+					this.backgrounds.splice(index + 1, 0, image);
+				} else return;
+				this.notice = "未保存";
+				this.renderBackgrounds();
+				return;
+			}
+			if (button.dataset.albumAction) {
+				if (button.dataset.albumAction === "add") {
+					this.albumsData.albums.push({ id: `album-${Date.now()}`, title: "", description: "", cover: "", images: [], dates: [], tone: "rose" });
+					this.selectedAlbumIndex = this.albumsData.albums.length - 1;
+				} else if (button.dataset.albumAction === "remove") {
+					const index = Number(button.dataset.index);
+					if (Number.isInteger(index) && index >= 0 && index < this.albumsData.albums.length) {
+						const title = this.albumsData.albums[index].title || "未命名相册";
+						if (!window.confirm(`确定删除相册“${title}”吗？删除后保存才会生效。`)) return;
+						this.albumsData.albums.splice(index, 1);
+						this.selectedAlbumIndex = Math.min(this.selectedAlbumIndex, Math.max(0, this.albumsData.albums.length - 1));
+					}
+				}
+				this.notice = "未保存";
+				this.renderAlbumSidebar();
+				this.renderAlbums();
+				return;
+			}
+			if (button.dataset.editorView) {
+				const view = button.dataset.editorView;
+				if (view === "edit" || view === "split" || view === "preview") this.setEditorView(view);
+				return;
+			}
+			if (button.dataset.emoji) {
+				this.chooseEmoji(button.dataset.emoji, button);
+				return;
+			}
+			if (button.dataset.format) {
+				if (button.dataset.format === "emoji") {
+					this.toggleEmojiMenu(button);
+					return;
+				}
+				this.insertMarkdown(button.dataset.format);
+				return;
+			}
+			if (button.dataset.module) {
+				this.module = button.dataset.module as AdminModule;
+				this.current = null;
+				this.notice = "";
+				this.renderWorkspace();
+				await this.loadModule();
+				return;
+			}
+			if (button.dataset.moduleAction === "save") {
+				await this.saveModule();
+				return;
+			}
+			if (button.dataset.moduleAction === "upload") {
+				await this.uploadAudio();
+				return;
+			}
+			if (button.dataset.moduleAction === "upload-cover") {
+				await this.uploadMusicCover();
+				return;
+			}
+			if (button.dataset.moduleAction === "template") {
+				const area = this.querySelector<HTMLTextAreaElement>("[data-module-source]");
+				if (area) {
+					area.value = `${area.value.trimEnd()}\n${this.moduleTemplate()}`.trimStart();
+					area.dispatchEvent(new Event("input", { bubbles: true }));
+					this.updateMusicCoverOptions();
+				}
+				return;
+			}
+			if (button.dataset.kind) {
+				this.module = null;
+				this.kind = button.dataset.kind as CollectionName;
+				this.current = null;
+				this.notice = "";
+				this.renderWorkspace();
+				await this.loadItems();
+				return;
+			}
+			switch (button.dataset.action) {
+				case "retry-list":
+					await this.loadItems();
+					break;
+				case "clear-filters":
+					for (const control of this.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-content-search], [data-status-filter]")) control.value = "";
+					this.renderList();
+					this.querySelector<HTMLInputElement>("[data-content-search]")?.focus();
+					break;
+				case "module-back":
+					this.module = null;
+					this.notice = "";
+					this.renderWorkspace();
+					await this.loadItems();
+					break;
+				case "new":
+					this.current = emptyEntry(this.kind);
+					this.notice = "";
+					this.renderList();
+					this.renderEditor();
+					break;
+				case "edit":
+					this.current = this.items?.find((item) => item.slug === button.dataset.slug) || null;
+					this.notice = "";
+					this.renderList();
+					this.renderEditor();
+					break;
+				case "cancel":
+					this.current = null;
+					this.notice = "";
+					this.renderList();
+					this.renderEditor();
+					break;
+				case "delete":
+					await this.deleteCurrent();
+					break;
+				case "logout":
+					await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" });
+					this.loadVersion++;
+					this.items = null;
+					this.module = null;
+					this.current = null;
+					this.renderLogin();
+					break;
+			}
+		}
+
+		private async deleteCurrent() {
+			if (!this.current?.slug || !confirm(`确定删除“${this.current.title}”吗？此操作会提交 GitHub 删除记录。`)) return;
+			this.setBusy(true);
+			try {
+				const response = await fetch(`/api/admin/${this.kind}/${encodeURIComponent(this.current.slug)}`, { method: "DELETE", credentials: "same-origin" });
+				const data = await response.json() as { error?: string };
+				if (!response.ok) throw new Error(data.error || "删除失败。");
+				this.current = null;
+				this.notice = "内容已删除。";
+				await this.loadItems();
+			} catch (error) {
+				this.notice = error instanceof Error ? error.message : "删除失败。";
+				this.renderEditor();
+			} finally {
+				this.setBusy(false);
+			}
+		}
+
+		private setBusy(value: boolean) {
+			this.busy = value;
+			this.classList.toggle("is-busy", value);
+		}
+	}
+
+	if (!customElements.get("admin-app")) customElements.define("admin-app", AdminApp);
+</script>
+
+<style is:global>
+	.admin-page { color-scheme: light; font-family: "Noto Sans SC Variable", Roboto, ui-sans-serif, system-ui, sans-serif; background: radial-gradient(circle at 4% 0%, #fff 0, #f3f6f8 42%, #e9eff2 100%); color: #26323a; }
+	.admin-page, .admin-page * { box-sizing: border-box; }
+	.admin-page { min-width: 320px; min-height: 100vh; margin: 0; }
+	.admin-page:has([data-module="home-backgrounds"].is-active) #hoshi-pet { display: none; }
+	.admin-page button, .admin-page input, .admin-page textarea, .admin-page select { font: inherit; }
+	.admin-page button { cursor: pointer; }
+	.admin-shell { width: min(1440px, calc(100% - 3rem)); margin: 0 auto; padding: 1.5rem 0 2.5rem; }
+	.admin-header { display: flex; align-items: center; justify-content: space-between; min-height: 4.5rem; padding: 0 .15rem; }
+	.admin-brand, .admin-back-link { color: inherit; text-decoration: none; }
+	.admin-brand { display: flex; align-items: center; gap: .7rem; }
+	.admin-brand-mark { display: grid; place-items: center; width: 2.3rem; aspect-ratio: 1; border-radius: .8rem; color: #fff; background: #ee769e; font-size: 1.25rem; font-weight: 800; box-shadow: 0 .45rem 1.1rem #ee769e44; }
+	.admin-brand strong, .admin-brand small { display: block; }
+	.admin-brand strong { font-size: .95rem; }
+	.admin-brand small, .admin-eyebrow { color: #9b6a7d; font-size: .62rem; font-weight: 800; letter-spacing: .14em; }
+	.admin-brand small { margin-top: .15rem; }
+	.admin-back-link { color: #66767f; font-size: .78rem; }
+	.admin-back-link:hover { color: #dc5d8a; }
+	.admin-loading { display: grid; min-height: 28rem; place-items: center; color: #82919a; }
+	.admin-auth-panel { width: min(34rem, 100%); margin: 6rem auto 0; padding: 2.75rem; border: 1px solid #d9e1e5; border-radius: 1.35rem; background: #ffffffed; box-shadow: 0 1.25rem 3.5rem #54656d1a; }
+	.admin-auth-icon, .admin-empty-mark { display: grid; place-items: center; width: 3rem; aspect-ratio: 1; border-radius: 1rem; color: #df5e8d; background: #fbe7ee; font-size: 1.35rem; }
+	.admin-auth-panel h1, .admin-editor h2, .admin-side-intro h1 { margin: .4rem 0 .55rem; color: #27343c; }
+	.admin-auth-panel h1 { font-size: 1.9rem; letter-spacing: -.02em; }
+	.admin-muted, .admin-side-intro p, .admin-auth-hint { color: #7d8b92; font-size: .78rem; line-height: 1.65; }
+	.admin-login-form { display: grid; gap: .85rem; margin-top: 1.5rem; }
+	.admin-login-form label, .admin-field-wide, .admin-form-grid label, .admin-body-field { display: grid; gap: .38rem; color: #596970; font-size: .72rem; font-weight: 700; }
+	.admin-page input, .admin-page textarea { width: 100%; border: 1px solid #d6e0e4; border-radius: .65rem; outline: none; color: #29383f; background: #fff; transition: border-color 160ms ease, box-shadow 160ms ease; }
+	.admin-page input { min-height: 2.7rem; padding: .62rem .78rem; }
+	.admin-page textarea { min-height: 42rem; resize: vertical; padding: 1.1rem 1.2rem; border-radius: .8rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .86rem; line-height: 1.8; }
+	.admin-page input:focus, .admin-page textarea:focus { border-color: #e983a5; box-shadow: 0 0 0 .2rem #ee769e1c; }
+	.admin-checkbox-field { display: flex !important; align-items: flex-start; gap: .6rem !important; padding: .7rem .8rem; border: 1px dashed #e6c4d1; border-radius: .7rem; color: #66747d; background: #fff8fb; }
+	.admin-checkbox-field > input[type="checkbox"] { flex: 0 0 auto; width: 1.05rem; min-width: 1.05rem; height: 1.05rem; min-height: 1.05rem; margin: .14rem 0 0; padding: 0; accent-color: #e8759b; }
+	.admin-checkbox-field > span { display: grid; gap: .15rem; }
+	.admin-checkbox-field strong { color: #53646c; font-size: .73rem; }
+	.admin-checkbox-field small { color: #9a858d; font-size: .64rem; font-weight: 500; line-height: 1.5; }
+	.admin-primary-button, .admin-secondary-button, .admin-danger-button, .admin-new-button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.35rem; padding: .45rem .85rem; border-radius: .6rem; font-size: .74rem; font-weight: 700; transition: transform 160ms ease, background 160ms ease, border-color 160ms ease; }
+	.admin-primary-button { border: 1px solid #df6d94; color: #fff; background: #e8759b; box-shadow: 0 .35rem .8rem #e8759b26; }
+	.admin-primary-button:hover { transform: translateY(-1px); background: #db5f8a; }
+	.admin-secondary-button { border: 1px solid #d6e0e4; color: #5b6b73; background: #fff; }
+	.admin-secondary-button:hover { border-color: #e983a5; color: #d65f89; }
+	.admin-admin-link { color: #5b6b73; text-decoration: none; white-space: nowrap; }
+	.admin-danger-button { border: 1px solid #f0c8d3; color: #c75f7d; background: #fff7f9; }
+	.admin-error { margin: .8rem 0 0; color: #c9506d; font-size: .72rem; line-height: 1.5; }
+	.admin-auth-hint { margin: 1rem 0 0; padding-top: .85rem; border-top: 1px dashed #dbe3e6; font-size: .68rem; }
+	.admin-auth-hint code { color: #cf5b86; }
+	admin-app { display: block; }
+	.admin-workspace { display: grid; grid-template-columns: var(--admin-rail-width, 72px) 8px var(--admin-sidebar-width, 288px) 8px minmax(0, 1fr); height: calc(100dvh - 8.5rem); min-height: 34rem; overflow: hidden; border: 1px solid #d9e1e5; border-radius: 1.35rem; background: #ffffffed; box-shadow: 0 1.25rem 3.5rem #54656d1a; }
+	.admin-panel-resizer { position: relative; min-width: 0; min-height: 0; align-self: stretch; cursor: col-resize; touch-action: none; background: #f3f7fa; outline-offset: -2px; }
+	.admin-panel-resizer::after { position: absolute; top: 50%; left: 50%; width: 3px; height: 2.5rem; border-radius: 1rem; background: #c6d6e0; content: ""; transform: translate(-50%, -50%); transition: background 150ms ease; }
+	.admin-panel-resizer:hover, .admin-panel-resizer:focus-visible { outline: 2px solid #76b6e0; background: #e4f2fc; }
+	.admin-panel-resizer:hover::after, .admin-panel-resizer:focus-visible::after { background: #5d9fcf; }
+	.admin-panel-resizer[hidden] { display: none; }
+	.is-resizing-panels, .is-resizing-panels * { cursor: col-resize !important; user-select: none !important; }
+	.admin-rail { display: flex; min-height: 0; overflow-y: auto; flex-direction: column; align-items: center; gap: .65rem; padding: 1rem .3rem; border-right: 1px solid #e4eaec; background: #fff; }
+	.admin-rail-button { display: grid; place-items: center; width: 2.75rem; aspect-ratio: 1; border: 0; border-radius: .8rem; color: #9aa8ae; background: transparent; font-size: 1.15rem; text-decoration: none; transition: color 160ms ease, background 160ms ease, transform 160ms ease; }
+	.admin-rail-button:hover { color: #5c9bd2; background: #eef7ff; transform: translateY(-1px); }
+	.admin-rail-button.is-active { color: #4d9ad7; background: #e6f3ff; box-shadow: inset 0 0 0 1px #cbe6fa; }
+	.admin-rail-button { flex: 0 0 auto; align-content: center; gap: .18rem; width: 3rem; }
+	.admin-rail-button::after { content: attr(aria-label); font-size: .64rem; font-weight: 650; white-space: nowrap; }
+	.admin-rail-button[aria-label="返回博客"]::after { content: "博客"; }
+	.admin-rail-button[aria-label="退出登录"]::after { content: "退出"; }
+	.admin-rail-spacer { flex: 1; }
+	.admin-sidebar { display: flex; min-width: 0; min-height: 0; overflow: hidden; flex-direction: column; padding: 1.25rem 1rem; border-right: 1px solid #e4eaec; background: linear-gradient(180deg, #f9fbfc 0%, #f3f7f8 100%); }
+	.admin-side-intro h1 { font-size: 1.35rem; letter-spacing: -.02em; }
+	.admin-side-intro p { margin: 0; }
+	.admin-side-title { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .45rem; }
+	.admin-side-title h1 { margin: 0; }
+	.admin-eyebrow { margin: 0; }
+	.admin-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; margin: 1.4rem 0 1.2rem; padding: .25rem; border-radius: .75rem; background: #edf2f4; }
+	.admin-tab { display: grid; gap: .1rem; padding: .55rem .5rem; border: 0; border-radius: .55rem; color: #839198; background: transparent; text-align: left; }
+	.admin-tab span { font-size: .78rem; font-weight: 800; }
+	.admin-tab small { font-size: .57rem; }
+	.admin-tab.is-active { color: #cc5b84; background: #fff; box-shadow: 0 .2rem .6rem #54656d12; }
+	.admin-list-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; color: #53646c; font-size: .72rem; font-weight: 800; }
+	.admin-library-tools { display: grid; gap: .65rem; margin: 1rem 0 .35rem; }
+	.admin-library-tools input { min-width: 0; font-size: .82rem; }
+	.admin-library-tools select { max-width: 100%; border: 0; padding: .3rem; border-radius: .35rem; color: inherit; background: transparent; font-weight: 700; }
+	.admin-library-tools .admin-list-heading { flex-wrap: wrap; gap: .25rem; }
+	.admin-entry-status { font-weight: 700; }
+	.admin-entry-status[data-state="published"] { color: #28705c; }
+	.admin-entry-status[data-state="draft"] { color: #936229; }
+	.admin-library-overview { padding: clamp(1rem, 4vw, 3.5rem); }
+	.admin-library-overview header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .8rem; padding: 1.3rem; border-radius: 1rem; background: linear-gradient(115deg, #e7f2f5, #fbf1f5); }
+	.admin-library-overview h2, .admin-library-overview p { margin: 0; }
+	.admin-library-overview p { margin-top: .45rem; font-size: .82rem; }
+	.admin-library-overview h3 { margin: 1.8rem 0 .5rem; font-size: .94rem; }
+	.admin-draft-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: .65rem; width: 100%; padding: .85rem .5rem; text-align: left; color: inherit; background: transparent; border: 0; border-bottom: 1px solid #8496a440; }
+	.admin-draft-row:hover { background: #7299ab12; }
+	.admin-draft-row strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+	.admin-draft-row svg:last-child { transform: rotate(180deg); width: 1rem; }
+	.admin-new-button { width: 2.25rem; min-height: 2.25rem; padding: 0; border: 1px dashed #e9a2ba; border-radius: .7rem; color: #cf5b86; background: #fff7fa; font-size: 1.1rem; }
+	.admin-list { display: grid; align-content: start; gap: .35rem; flex: 1; overflow: auto; min-height: 0; overscroll-behavior: contain; padding-right: .25rem; }
+	.admin-list-item { display: grid; grid-template-columns: 1.9rem minmax(0, 1fr) auto; align-items: center; gap: .55rem; width: 100%; padding: .65rem .55rem; border: 1px solid transparent; border-radius: .7rem; color: inherit; background: transparent; text-align: left; }
+	.admin-list-item:hover, .admin-list-item.is-selected { border-color: #f0ccd9; background: #fff; }
+	.admin-list-item-icon { display: grid; place-items: center; width: 1.75rem; aspect-ratio: 1; border-radius: .55rem; color: #d96890; background: #fbe8ef; font-size: .85rem; }
+	.admin-list-item-copy { display: grid; min-width: 0; gap: .18rem; }
+	.admin-list-item-copy strong { overflow: hidden; color: #3c4b53; font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
+	.admin-list-item-copy small { color: #95a1a7; font-size: .61rem; }
+	.admin-list-item-arrow { color: #bdc7ca; font-size: 1.1rem; }
+	.admin-list-empty { display: grid; gap: .35rem; padding: 1.5rem .5rem; color: #94a1a7; font-size: .68rem; text-align: center; }
+	.admin-list-empty strong { color: #64737a; font-size: .75rem; }
+	.admin-sidebar-footer { display: flex; align-items: center; gap: .35rem; margin-top: auto; padding-top: 1rem; color: #91a0a6; font-size: .62rem; }
+	.admin-module-sidebar-copy { margin: .65rem 0 0; color: #829198; font-size: .72rem; line-height: 1.7; }
+	.admin-module-side-card { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); align-items: center; gap: .1rem .65rem; margin-top: 1.5rem; padding: .8rem; border: 1px solid #e4eaec; border-radius: .8rem; color: #65757d; background: #fff; font-size: .72rem; }
+	.admin-module-side-card small { grid-column: 2; color: #9aa6ab; font-size: .62rem; }
+	.admin-module-side-icon { display: grid; grid-row: 1 / span 2; place-items: center; width: 2.2rem; aspect-ratio: 1; border-radius: .65rem; color: #4d9bd8; background: #e7f3fd; }
+	.admin-module-side-icon svg { width: 1.1rem; height: 1.1rem; }
+	.admin-profile-links-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: 1.25rem; color: #53646c; font-size: .78rem; }
+	.admin-profile-links { display: grid; gap: .45rem; margin-top: .55rem; }
+	.admin-profile-link-row { display: grid; grid-template-columns: minmax(6rem, .7fr) minmax(10rem, 1.4fr) minmax(8rem, 1fr) 2rem; gap: .45rem; align-items: center; }
+	.admin-profile-link-row button { width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: .4rem; color: #b36d80; background: #fff1f4; font-size: 1rem; cursor: pointer; }
+	.admin-profile-avatar-upload { display: grid; gap: .35rem; }
+	.admin-profile-avatar-upload input[type="file"] { padding: .35rem; border: 1px dashed #cedde4; border-radius: .45rem; background: #f8fbfc; font-size: .72rem; }
+	.admin-profile-avatar-upload small { color: #8a999f; font-size: .64rem; }
+	.admin-avatar-frame-settings { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: 1rem; padding: .85rem; border: 1px solid #e2ebef; border-radius: .75rem; background: #f8fbfc; }
+	.admin-avatar-frame-preview { position: relative; width: 6.2rem; aspect-ratio: 1; border-radius: 50%; background: linear-gradient(135deg, #e9f2f8, #f6eaf1); }
+	.admin-avatar-frame-preview img { position: absolute; inset: 14%; width: 72%; height: 72%; border-radius: 50%; object-fit: cover; }
+	.admin-avatar-frame-preview img[data-profile-preview-frame] { inset: 0; z-index: 1; width: 100%; height: 100%; border-radius: 0; object-fit: contain; transform: translate(var(--admin-frame-x, 0%), var(--admin-frame-y, 0%)) scale(var(--admin-frame-scale, 1)); transform-origin: center; pointer-events: none; }
+	.admin-avatar-frame-controls { display: grid; gap: .65rem; }
+	.admin-avatar-frame-controls label { display: grid; grid-template-columns: 1fr auto; gap: .25rem .6rem; align-items: center; }
+	.admin-avatar-frame-controls output { color: #67849a; font-size: .68rem; font-variant-numeric: tabular-nums; }
+	.admin-avatar-frame-controls input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: #6c96cf; }
+	.admin-sidebar-footer button { margin-left: auto; border: 0; color: #c6758f; background: transparent; font-size: .62rem; }
+	.admin-status-dot { width: .4rem; aspect-ratio: 1; border-radius: 50%; background: #6fc18e; box-shadow: 0 0 0 .2rem #6fc18e22; }
+	.admin-editor { display: flex; min-width: 0; min-height: 0; overflow: hidden; flex-direction: column; background: #fff; }
+	.admin-editor-empty { display: grid; place-items: center; align-content: center; min-height: 36rem; color: #829197; text-align: center; }
+	.admin-editor-empty h2 { margin-bottom: .35rem; font-size: 1.2rem; }
+	.admin-editor-empty p { margin: 0 0 1rem; font-size: .75rem; }
+	.admin-editor-empty .admin-primary-button { margin-top: 1rem; }
+	.admin-editor-topbar { display: grid; flex-shrink: 0; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .75rem; min-height: 4.75rem; padding: .75rem 1rem; border-bottom: 1px solid #e9eef0; background: #fff; }
+	.admin-back-button { display: inline-flex; align-items: center; gap: .25rem; width: fit-content; padding: .4rem; border: 0; color: #62717a; background: transparent; font-size: .82rem; font-weight: 600; }
+	.admin-back-button:hover { color: #4c9bd6; }
+	.admin-back-button svg { width: 1.1rem; height: 1.1rem; }
+	.admin-save-state { color: #aa9b75; font-size: .75rem; }
+	.admin-editor-topbar .admin-editor-actions { justify-content: flex-end; }
+	.admin-editor-topbar .admin-primary-button { min-width: 5rem; border-color: #579fda; background: #66aee8; box-shadow: 0 .35rem .8rem #69aee82b; }
+	.admin-editor-topbar .admin-primary-button:hover { background: #4c9bd6; }
+	.admin-icon-button { width: 2.35rem; padding: 0; }
+	.admin-icon-button svg { width: 1.1rem; height: 1.1rem; }
+	.admin-editor-form { flex: 1; min-height: 0; overflow: auto; padding: 1.25rem clamp(1rem, 2vw, 2rem); }
+	.admin-editor-form.is-moment-editor .admin-writing-surface { height: auto; }
+	.admin-editor-form.is-moment-editor .admin-composer { flex: 0 0 auto; min-height: 15rem; }
+	.admin-editor-form.is-moment-editor .admin-source-pane .admin-body-input { min-height: 14rem; }
+	.admin-writing-surface { display: flex; width: 100%; height: 100%; min-height: 0; flex-direction: column; margin: 0 auto; }
+	.admin-writing-surface > :is(input, details, .admin-composer-heading, .admin-markdown-toolbar) { flex-shrink: 0; }
+	.admin-page .admin-title-input { width: 100%; min-height: 4.5rem; padding: .2rem 0; border: 0; border-radius: 0; color: #222b32; background: transparent; font-size: clamp(1.7rem, 2.5vw, 2.4rem); font-weight: 800; line-height: 1.35; letter-spacing: -.03em; }
+	.admin-page .admin-title-input[data-title-font]:not([data-title-font="default"]):not([data-title-font="sans"]) { font-weight: 400; }
+	.admin-page .admin-title-input[data-title-font="default"] { font-family: var(--site-font-family); }
+	.admin-title-input::placeholder { color: #abb5ba; }
+	.admin-title-input:focus { border: 0; box-shadow: none; }
+	.admin-metadata { margin: .65rem 0 1.5rem; border-bottom: 1px solid #e8edf0; }
+	.admin-metadata summary { display: flex; align-items: center; gap: .8rem; min-height: 3.1rem; padding: .2rem 0; color: #66747d; font-size: .8rem; cursor: pointer; list-style: none; }
+	.admin-metadata summary::-webkit-details-marker { display: none; }
+	.admin-metadata summary:hover { color: #4c9bd6; }
+	.admin-metadata summary small { min-width: 0; overflow: hidden; color: #a4afb5; font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
+	.admin-meta-chevron { margin-left: auto; font-size: 1.25rem; transition: transform 160ms ease; }
+	.admin-metadata[open] .admin-meta-chevron { transform: rotate(180deg); }
+	.admin-metadata .admin-form-grid { margin: .5rem 0 1.25rem; padding: 1.25rem; border: 1px solid #e7edf1; border-radius: .85rem; background: #f8fafc; }
+	.admin-markdown-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; min-height: 3rem; padding: .35rem .5rem; border: 1px solid #e6edf1; border-radius: .7rem; background: #f5f9fc; }
+	.admin-document-import { display: inline-flex; align-items: center; gap: .35rem; margin-left: auto; padding: .25rem .5rem; border: 1px solid #dce6ec; border-radius: .45rem; color: #557384; background: #f7fafc; font-size: .68rem; cursor: pointer; }
+	.admin-document-import input { display: none; }
+	.admin-markdown-toolbar button { display: grid; place-items: center; width: 2.3rem; height: 2.2rem; border: 0; border-radius: .45rem; color: #667780; background: transparent; font-size: .9rem; }
+	.admin-markdown-toolbar button:hover, .admin-markdown-toolbar button:focus-visible { color: #398fcf; background: #e2f1fc; outline: none; }
+	.admin-markdown-toolbar button svg { width: 1rem; height: 1rem; }
+	.admin-toolbar-divider { width: 1px; height: 1.3rem; margin: 0 .25rem; background: #d5e0e6; }
+	.admin-emoji-wrap { position: relative; }
+	.admin-emoji-menu { position: absolute; z-index: 3; top: calc(100% + .45rem); left: 0; display: grid; grid-template-columns: repeat(5, 2rem); gap: .2rem; width: 11rem; padding: .45rem; border: 1px solid #dce8ee; border-radius: .7rem; background: #fff; box-shadow: 0 .7rem 1.6rem #54656d1c; }
+	.admin-emoji-menu[hidden] { display: none; }
+	.admin-emoji-menu button { width: 1.9rem; height: 1.9rem; font-size: 1rem; }
+	.admin-mood-field { position: relative; }
+	.admin-mood-input { display: flex; align-items: stretch; }
+	.admin-mood-input input { border-radius: .65rem 0 0 .65rem; }
+	.admin-mood-input button { width: 2.7rem; border: 1px solid #d6e0e4; border-left: 0; border-radius: 0 .65rem .65rem 0; color: #d96890; background: #fff7fa; }
+	.admin-mood-field > .admin-emoji-menu { top: calc(100% + 1.9rem); left: 0; }
+	.admin-module-editor { flex: 1; min-height: 0; overflow: auto; width: min(100%, 62rem); margin: 0 auto; padding: 2.4rem clamp(1.75rem, 4vw, 4.5rem) 4rem; }
+	.admin-appearance-field { display: grid; gap: .6rem; margin: 1.5rem 0; color: #7c8b95; font-size: .8rem; }
+	.admin-appearance-field select { width: min(100%, 22rem); padding: .65rem .8rem; border: 1px solid #dce6ec; border-radius: .65rem; color: #425768; background: #f7fafc; font: inherit; }
+	.admin-site-settings-grid { margin-top: 1.5rem; }
+	.admin-site-icon-upload small { color: #89979d; font-size: .65rem; font-weight: 500; line-height: 1.5; }
+	.admin-site-preview { display: flex; align-items: center; gap: .75rem; width: min(100%, 24rem); margin-top: 1rem; padding: .75rem .9rem; border: 1px solid #e1eaf0; border-radius: .75rem; background: #f7fafc; }
+	.admin-site-preview img { width: 2.3rem; height: 2.3rem; border-radius: .55rem; object-fit: cover; background: #e6edf2; }
+	.admin-site-preview div { display: grid; gap: .15rem; min-width: 0; }
+	.admin-site-preview strong { overflow: hidden; color: #425768; font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
+	.admin-site-preview small { color: #8999a5; font-size: .64rem; }
+	.admin-appearance-divider { margin-top: 1.5rem; border-top: 1px dashed #dce6ec; }
+	.admin-appearance-preview { padding: clamp(1rem, 3vw, 2rem); border: 1px solid #e1eaf0; border-radius: 1rem; color: #526c87; background: #f7fafc; }
+	.admin-appearance-preview nav { margin-bottom: 1.5rem; font-size: .95rem; }
+	.admin-appearance-preview h3 { margin: 0 0 1rem; font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 400; line-height: 1.6; }
+	.admin-appearance-preview p { font-size: 1.1rem; line-height: 2; }
+	.admin-appearance-preview small { color: #8799a6; }
+	.admin-background-hint { margin: 0 0 1rem; color: #7d8e98; font-size: .72rem; line-height: 1.6; }
+	.admin-background-list { display: grid; gap: .85rem; margin-bottom: 1rem; }
+	.admin-background-item { min-width: 0; padding: 1rem; border: 1px solid #dce7eb; border-radius: .5rem; background: #fff; }
+	.admin-background-previews { display: flex; align-items: flex-start; gap: .65rem; min-width: 0; }
+	.admin-background-desktop { flex: 1; min-width: 0; aspect-ratio: 16 / 10; }
+	.admin-background-mobile { flex: 0 0 7rem; width: 7rem; aspect-ratio: 9 / 16; }
+	.admin-background-previews img { display: block; width: 100%; height: 100%; border-radius: .35rem; object-fit: cover; background: #dce7ec; }
+	.admin-background-details { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+	.admin-background-details strong { min-width: 0; overflow-wrap: anywhere; color: #435765; font-size: .76rem; }
+	.admin-background-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
+	.admin-background-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; min-height: 2rem; padding: .25rem .5rem; border: 1px solid #dce7eb; border-radius: .4rem; color: #526c7b; background: #f8fbfc; font-size: .68rem; }
+	.admin-background-actions button:hover:not(:disabled) { color: #338dcc; border-color: #aed7ef; background: #edf8fe; }
+	.admin-background-actions svg, .admin-editor-actions svg { width: 1rem; height: 1rem; }
+	.admin-background-actions button:disabled, .admin-editor-actions button:disabled { opacity: .45; cursor: not-allowed; }
+	.admin-background-position { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem 1.25rem; }
+	.admin-background-position label { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr) 2.5rem; align-items: center; gap: .5rem; color: #71828d; font-size: .68rem; }
+	.admin-background-position input { width: 100%; accent-color: #5ca7dd; }
+	.admin-background-position output { text-align: right; }
+	.admin-module-heading { display: flex; align-items: flex-start; gap: 1rem; margin-bottom: 1.5rem; }
+	.admin-module-heading-icon { display: grid; flex: 0 0 auto; place-items: center; width: 3.2rem; aspect-ratio: 1; border-radius: .9rem; color: #4d9bd8; background: #e7f3fd; }
+	.admin-module-heading-icon svg { width: 1.45rem; height: 1.45rem; }
+	.admin-module-heading h2 { margin: .2rem 0 .35rem; font-size: 1.55rem; }
+	.admin-module-heading p { margin: 0; color: #84939a; font-size: .75rem; line-height: 1.6; }
+	.admin-audio-upload { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin: 0 0 1.1rem; padding: .75rem .85rem; border: 1px dashed #cfe0e8; border-radius: .75rem; background: #f7fbfd; }
+	.admin-moment-images { margin: 1rem 0; padding: 1rem; border: 1px solid #dbe5e8; border-radius: .75rem; }
+	.admin-moment-images-heading { display: flex; align-items: baseline; gap: .75rem; margin-bottom: .8rem; color: #34444d; font-size: .82rem; }
+	.admin-moment-images-heading span, .admin-moment-images > small { color: #7e8d94; font-size: .7rem; }
+	.admin-moment-image-list { display: flex; flex-wrap: wrap; gap: .5rem; }
+	.admin-moment-preview-images { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; width: min(100%, 22rem); margin: 1rem 0; }
+	.admin-moment-preview-images img { width: 100%; aspect-ratio: 1; border-radius: .35rem; object-fit: cover; }
+	.admin-moment-image { position: relative; width: 5rem; aspect-ratio: 1; }
+	.admin-moment-image img { width: 100%; height: 100%; border-radius: .35rem; object-fit: cover; }
+	.admin-moment-image button { position: absolute; top: -.35rem; right: -.35rem; width: 1.35rem; height: 1.35rem; border: 0; border-radius: 50%; color: white; background: #b34c60; cursor: pointer; }
+	.admin-moment-upload { display: inline-flex; align-items: center; min-height: 2.2rem; margin: .7rem .6rem .3rem 0; padding: 0 .75rem; border: 1px solid #d2dfe4; border-radius: .45rem; color: #39505b; cursor: pointer; }
+	.admin-moment-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+	.admin-audio-upload label { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; color: #65757d; font-size: .72rem; font-weight: 700; }
+	.admin-audio-upload input[type="file"] { width: min(18rem, 100%); min-height: 2.2rem; padding: .3rem; border: 1px solid #d6e0e4; border-radius: .55rem; color: #718089; background: #fff; font-size: .7rem; }
+	.admin-audio-upload select { max-width: 13rem; min-height: 2.2rem; padding: .3rem .55rem; border: 1px solid #d6e0e4; border-radius: .55rem; color: #34424b; background: #fff; font-size: .7rem; }
+	.admin-audio-upload small { flex: 1 0 100%; color: #97a5aa; font-size: .64rem; }
+	.admin-module-source-label { display: grid; gap: .5rem; color: #596970; font-size: .75rem; font-weight: 700; }
+	.admin-module-source { min-height: 34rem; width: 100%; padding: 1.15rem; border: 1px solid #dce7eb; border-radius: .8rem; background: #fbfdfe; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .82rem; line-height: 1.75; }
+	.admin-module-tip { display: flex; gap: .55rem; margin-top: .8rem; padding: .7rem .8rem; border: 1px dashed #e8b1c4; border-radius: .6rem; color: #a06b80; background: #fff8fb; font-size: .68rem; line-height: 1.6; }
+	.admin-module-tip strong { flex: 0 0 auto; color: #cc5b84; }
+	.admin-body-input { padding: 1.55rem .1rem; border: 0; border-radius: 0; color: #303a40; background: transparent; font-family: ui-sans-serif, system-ui, sans-serif; font-size: .96rem; line-height: 1.85; }
+	.admin-body-input:focus { border: 0; box-shadow: none; }
+	.admin-body-input::placeholder { color: #aab6bb; }
+	.admin-composer-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; margin: 0 0 .7rem; color: #65757d; font-size: .8rem; font-weight: 700; }
+	.admin-font-controls { display: flex; flex-wrap: wrap; gap: .6rem 1rem; }
+	.admin-font-controls label { display: grid; gap: .3rem; color: #7c8b95; font-size: .68rem; font-weight: 500; }
+	.admin-font-controls select { max-width: 100%; min-height: 2.1rem; padding: .3rem 1.5rem .3rem .65rem; border: 1px solid #dce6ec; border-radius: .5rem; color: #425768; background: #f7fafc; font-size: .75rem; cursor: pointer; }
+	.admin-font-controls select:focus-visible { outline: 2px solid #85bbdf; outline-offset: 2px; }
+	.admin-font-samples { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem 1.5rem; margin-bottom: .75rem; padding: .65rem .85rem; border: 1px dashed #dce6ec; border-radius: .6rem; color: #7b91ad; background: #f8fafc; }
+	.admin-font-samples [data-font-title-sample] { font-size: 1.6rem; line-height: 1.6; }
+	.admin-font-samples [data-font-body-sample] { color: #7c8b95; font-size: .88rem; }
+	.admin-view-switch { display: inline-flex; gap: .2rem; padding: .25rem; border: 1px solid #dfe8ee; border-radius: .65rem; background: #f4f8fb; }
+	.admin-view-switch button { min-height: 2rem; padding: .35rem .8rem; border: 0; border-radius: .45rem; color: #71828d; background: transparent; font-size: .75rem; }
+	.admin-view-switch button[aria-pressed="true"] { color: #338dcc; background: #fff; box-shadow: 0 .1rem .4rem #526b7b14; }
+	.admin-view-switch button:focus-visible { outline: 2px solid #579fda; outline-offset: 2px; }
+	.admin-composer { display: grid; flex: 1; min-height: 16rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; margin-top: .9rem; }
+	.admin-composer[data-editor-view="split"] { grid-template-columns: minmax(0, var(--admin-source-share, 50fr)) 12px minmax(0, var(--admin-preview-share, 50fr)); align-items: stretch; }
+	.admin-editor-form.is-split { padding-right: clamp(1rem, 2vw, 2rem); padding-left: clamp(1rem, 2vw, 2rem); }
+	.admin-editor-form.is-split .admin-writing-surface { width: 100%; }
+	.admin-source-pane { display: flex; min-width: 0; min-height: 0; overflow: hidden; flex-direction: column; }
+	.admin-source-label { display: block; color: #8b9ba5; font-size: .68rem; }
+	.admin-source-pane .admin-body-input { display: block; flex: 1; width: 100%; height: 100%; min-height: 0; overflow: auto; resize: none; overscroll-behavior: contain; padding-top: .7rem; }
+	.admin-composer[data-editor-view="split"] .admin-body-input { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .85rem; }
+	[data-source-pane][hidden], [data-preview-pane][hidden], [data-format-toolbar][hidden], .admin-preview-warning[hidden] { display: none; }
+	.admin-preview-panel { --preview-text: #3c4b55; --preview-heading: #253945; --preview-border: #e1eaf0; --preview-soft: #f3f7fa; --preview-link: #3688c2; min-width: 0; min-height: 0; height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: clamp(1rem, 2vw, 2rem); border: 1px solid var(--preview-border); border-radius: .85rem; color: var(--preview-text); background: #fff; overflow-wrap: anywhere; }
+	.admin-preview-header { margin-bottom: 1.6rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--preview-border); }
+	.admin-preview-meta { margin: 0 0 .5rem; color: #8799a6; font-size: .72rem; }
+	.admin-preview-header h1 { margin: 0; color: var(--preview-heading); font-size: clamp(1.6rem, 2.3vw, 2.1rem); line-height: 1.45; }
+	.admin-preview-summary { margin: .8rem 0 0; color: #81929c; font-size: .88rem; line-height: 1.8; }
+	.admin-markdown-preview { font-size: .94rem; line-height: 1.9; }
+	.admin-markdown-preview > :first-child { margin-top: 0; }
+	.admin-markdown-preview :is(h1, h2, h3, h4, h5, h6) { margin: 1.6em 0 .65em; color: var(--preview-heading); font-weight: 700; line-height: 1.5; letter-spacing: normal; }
+	.admin-markdown-preview h1 { font-size: 1.65em; }
+	.admin-markdown-preview h2 { font-size: 1.4em; }
+	.admin-markdown-preview h3 { font-size: 1.18em; }
+	.admin-markdown-preview :is(p, ul, ol, blockquote, pre, table) { margin: 0 0 1.1em; }
+	.admin-markdown-preview :is(ul, ol) { padding-left: 1.5em; }
+	.admin-markdown-preview ul { list-style: disc; }
+	.admin-markdown-preview ol { list-style: decimal; }
+	.admin-markdown-preview li + li { margin-top: .3em; }
+	.admin-markdown-preview blockquote { padding: .8rem 1rem; border-left: 3px solid #80b4d6; border-radius: 0 .5rem .5rem 0; background: var(--preview-soft); }
+	.admin-markdown-preview blockquote > :last-child { margin-bottom: 0; }
+	.admin-markdown-preview a { color: var(--preview-link); text-decoration: underline; text-underline-offset: .2em; }
+	.admin-markdown-preview img { display: block; max-width: 100%; height: auto; margin: 1rem auto; border-radius: .6rem; }
+	.admin-markdown-preview code { padding: .15em .35em; border-radius: .3rem; background: var(--preview-soft); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .86em; }
+	.admin-markdown-preview pre { max-width: 100%; overflow-x: auto; padding: 1rem; border: 1px solid var(--preview-border); border-radius: .65rem; background: var(--preview-soft); line-height: 1.7; }
+	.admin-markdown-preview pre code { padding: 0; background: transparent; white-space: pre; overflow-wrap: normal; }
+	.admin-markdown-preview table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .88em; }
+	.admin-markdown-preview :is(th, td) { min-width: 5rem; padding: .55rem .8rem; border: 1px solid var(--preview-border); overflow-wrap: normal; }
+	.admin-markdown-preview th { background: var(--preview-soft); font-weight: 700; }
+	.admin-markdown-preview hr { margin: 1.6rem 0; border: 0; border-top: 1px solid var(--preview-border); }
+	.admin-preview-hint { margin: 2rem 0 0; padding-top: 1rem; border-top: 1px dashed var(--preview-border); color: #8c9ca7; font-size: .68rem; line-height: 1.7; }
+	.admin-preview-empty { padding: 2.5rem .5rem; color: #96a5af; text-align: center; }
+	.admin-preview-warning { margin: 0 0 1rem; padding: .7rem .9rem; border: 1px solid #edd5ac; border-radius: .6rem; color: #906b29; background: #fff8e9; font-size: .78rem; line-height: 1.7; white-space: pre-line; }
+	@media (max-width: 1100px) {
+		.admin-composer[data-editor-view="split"] { min-height: 28rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+		.admin-composer-resizer { display: none; }
+	}
+	.admin-notice { margin: 1rem clamp(1.75rem, 4vw, 4.5rem) 0; }
+	.admin-notice[hidden] { display: none; }
+	.admin-editor-head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 1.4rem; padding-bottom: 1rem; border-bottom: 1px solid #e5ebed; }
+	.admin-editor-head h2 { font-size: 1.6rem; letter-spacing: -.02em; }
+	.admin-editor-actions { display: flex; gap: .45rem; }
+	.admin-notice { margin: -.65rem 0 1rem; padding: .6rem .75rem; border: 1px dashed #e8b1c4; border-radius: .55rem; color: #bd6685; background: #fff7fa; font-size: .7rem; }
+	.admin-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem 1rem; }
+	.admin-field-wide { grid-column: 1 / -1; }
+	.admin-body-field { margin-top: 1rem; }
+	.admin-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #e5ebed; color: #93a0a6; font-size: .65rem; }
+	.admin-form-footer > span { max-width: 22rem; line-height: 1.5; }
+	.admin-form-footer > div { display: flex; flex: 0 0 auto; gap: .5rem; }
+	.is-busy { pointer-events: none; opacity: .72; }
+	@media (max-width: 780px) {
+		.admin-shell { width: min(100% - 1rem, 44rem); padding-top: .5rem; }
+		.admin-workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+		.admin-workspace > .admin-panel-resizer { display: none; }
+		.admin-rail { min-width: 0; overflow-x: auto; flex-direction: row; justify-content: flex-start; padding: .65rem .8rem; border-right: 0; border-bottom: 1px solid #e4eaec; }
+		.admin-rail-button { flex-shrink: 0; }
+		.admin-rail-spacer { display: block; }
+		.admin-sidebar { border-right: 0; border-bottom: 1px solid #e4eaec; }
+		.admin-editor { height: calc(100dvh - 2rem); min-height: 38rem; }
+		.admin-list { max-height: 14rem; min-height: 0; }
+		.admin-editor-topbar { padding: .75rem 1rem; }
+		.admin-editor-form { padding: 1.5rem 1rem 3rem; }
+		.admin-module-editor { padding: 1.5rem 1rem 3rem; }
+		.admin-module-source { min-height: 26rem; }
+		.admin-form-footer { align-items: flex-start; flex-direction: column; }
+		.admin-form-footer > div { width: 100%; }
+		.admin-form-footer button { flex: 1; }
+	}
+	@media (max-width: 520px) {
+		.admin-background-item { padding: .7rem; }
+		.admin-background-mobile { flex-basis: 5.5rem; width: 5.5rem; }
+		.admin-background-position { grid-template-columns: 1fr; }
+		.admin-auth-panel { margin-top: 3rem; padding: 1.5rem; }
+		.admin-form-grid { grid-template-columns: 1fr; }
+		.admin-field-wide { grid-column: auto; }
+		.admin-avatar-frame-settings { grid-template-columns: 1fr; }
+		.admin-avatar-frame-preview { margin: 0 auto; }
+		.admin-editor-topbar { grid-template-columns: 1fr auto; gap: .5rem; }
+		.admin-save-state { text-align: right; }
+		.admin-editor-topbar .admin-editor-actions { grid-column: 1 / -1; justify-content: stretch; }
+		.admin-editor-topbar .admin-editor-actions button:not(.admin-icon-button), .admin-editor-topbar .admin-editor-actions .admin-admin-link { flex: 1; }
+		.admin-metadata summary { gap: .4rem; }
+		.admin-profile-link-row { grid-template-columns: 1fr 1fr; }
+		.admin-profile-link-row input[data-link-field="icon"] { grid-column: 1 / -1; }
+	}
+	@media (prefers-color-scheme: dark) {
+		.admin-library-overview header { background: linear-gradient(115deg, #263e48, #3d3240); }
+		.admin-entry-status[data-state="published"] { color: #91d7b9; }
+		.admin-entry-status[data-state="draft"] { color: #edc68e; }
+		.admin-library-tools .admin-list-heading { color: #bdcbd0; }
+		.admin-background-item { color: #c6d8e9; border-color: #4c5c65; background: #2d3941; }
+		.admin-background-details strong { color: #d8e5eb; }
+		.admin-background-actions button { color: #bed0d9; border-color: #4c5c65; background: #26323a; }
+		.admin-background-actions button:hover:not(:disabled) { color: #9dd0f5; border-color: #557d95; background: #294354; }
+		.admin-appearance-field select, .admin-appearance-preview, .admin-site-preview { color: #c6d8e9; border-color: #4c5c65; background: #2b3943; }
+		.admin-site-preview strong { color: #e6eff5; }
+		.admin-site-preview small, .admin-site-icon-upload small { color: #aabac5; }
+		.admin-page .admin-title-input { color: #edf2f3; background: transparent; }
+		.admin-font-controls select { color: #d6e3ec; border-color: #4c5c65; background: #2d3941; }
+		.admin-font-samples { color: #adc6ea; border-color: #4c5c65; background: #2b3943; }
+		.admin-font-samples [data-font-body-sample] { color: #b1c0cc; }
+		.admin-panel-resizer { background: #24323c; }
+		.admin-panel-resizer::after { background: #617a8b; }
+		.admin-panel-resizer:hover, .admin-panel-resizer:focus-visible { background: #324c5f; }
+		.admin-preview-panel { --preview-text: #c9d5dc; --preview-heading: #edf2f3; --preview-border: #43535e; --preview-soft: #263640; --preview-link: #9dd0f5; background: #2b3943; }
+		.admin-view-switch { border-color: #43535e; background: #24343e; }
+		.admin-view-switch button { color: #b2c2cc; }
+		.admin-view-switch button[aria-pressed="true"] { color: #b6dcf7; background: #375060; }
+		.admin-composer-heading { color: #b2c2cc; }
+		.admin-preview-warning { border-color: #705a37; color: #e5c585; background: #3d3527; }
+		.admin-page { color-scheme: dark; background: radial-gradient(circle at 4% 0%, #31404a 0, #202a31 46%, #172027 100%); }
+		.admin-workspace, .admin-auth-panel { border-color: #43515a; background: #26323ad9; box-shadow: 0 1rem 3rem #111a1e55; }
+		.admin-rail { border-color: #3e4b53; background: #202a31; }
+		.admin-rail-button { color: #8fa0a8; }
+		.admin-rail-button:hover, .admin-rail-button.is-active { color: #9dd0f5; background: #294354; }
+		.admin-sidebar { border-color: #3e4b53; background: #202a31; }
+		.admin-editor, .admin-editor-topbar { border-color: #40505a; background: #26323a; }
+		.admin-title-input, .admin-body-input { color: #edf2f3; }
+		.admin-title-input::placeholder, .admin-body-input::placeholder { color: #829198; }
+		.admin-metadata { border-color: #40505a; }
+		.admin-metadata summary { color: #bbcad0; }
+		.admin-metadata .admin-form-grid, .admin-markdown-toolbar { border-color: #40505a; background: #2d3941; }
+		.admin-markdown-toolbar button { color: #bbcad0; }
+		.admin-markdown-toolbar button:hover { color: #9dd0f5; background: #294354; }
+		.admin-module-side-card, .admin-module-source { border-color: #40505a; background: #2d3941; }
+		.admin-module-heading p, .admin-module-sidebar-copy { color: #aab8bd; }
+		.admin-module-tip { border-color: #65505a; background: #342c32; }
+		.admin-audio-upload { border-color: #40505a; background: #2d3941; }
+		.admin-avatar-frame-settings { border-color: #40505a; background: #2d3941; }
+		.admin-avatar-frame-preview { background: linear-gradient(135deg, #344854, #4a3949); }
+		.admin-avatar-frame-controls output { color: #a9c2d4; }
+		.admin-audio-upload input[type="file"] { border-color: #4c5c65; color: #bbcad0; background: #26323a; }
+		.admin-audio-upload select { border-color: #4c5c65; color: #bbcad0; background: #26323a; }
+		.admin-emoji-menu { border-color: #4c5c65; background: #2d3941; }
+		.admin-mood-input button { border-color: #4c5c65; background: #342c32; }
+		.admin-auth-panel h1, .admin-editor h2, .admin-side-intro h1, .admin-list-item-copy strong { color: #edf2f3; }
+		.admin-muted, .admin-side-intro p, .admin-auth-hint, .admin-form-footer, .admin-list-empty, .admin-back-link { color: #aab8bd; }
+		.admin-tabs { background: #182229; }
+		.admin-tab.is-active, .admin-list-item:hover, .admin-list-item.is-selected, .admin-secondary-button, .admin-page input, .admin-page textarea { border-color: #4c5c65; background: #2d3941; color: #edf2f3; }
+		.admin-checkbox-field { border-color: #65505a; background: #342c32; }
+		.admin-checkbox-field strong { color: #edf2f3; }
+		.admin-checkbox-field small { color: #aab8bd; }
+		.admin-editor-head, .admin-form-footer { border-color: #40505a; }
+		.admin-page input::placeholder, .admin-page textarea::placeholder { color: #809098; }
+	}
+</style>
+
+<style is:global>
+	.admin-albums-editor { display: grid; gap: 1rem; }
+	.admin-albums-editor > label { display: grid; gap: .35rem; color: #52626b; font-size: .72rem; font-weight: 700; }
+	.admin-album-sidebar-list { display: grid; gap: .45rem; padding: .7rem .65rem; overflow: auto; }
+	.admin-album-sidebar-item { display: flex; align-items: center; gap: .65rem; width: 100%; padding: .55rem; border: 1px solid transparent; border-radius: .65rem; color: #42545c; background: transparent; text-align: left; cursor: pointer; }
+	.admin-album-sidebar-item:hover { border-color: #d4e4e8; background: #f4fafb; }
+	.admin-album-sidebar-item.is-selected { border-color: #9bcbd4; background: #e8f5f6; box-shadow: 0 .25rem .8rem #6cabb522; }
+	.admin-album-sidebar-cover { display: grid; flex: 0 0 2.65rem; place-items: center; width: 2.65rem; height: 2.65rem; overflow: hidden; border-radius: .48rem; color: #3c8197; background: #e4f3f7; font: 800 .72rem var(--font-ui); }
+	.admin-album-sidebar-cover img { width: 100%; height: 100%; object-fit: cover; }
+	.admin-album-sidebar-copy { display: grid; min-width: 0; gap: .15rem; }
+	.admin-album-sidebar-copy strong { overflow: hidden; color: #263841; font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+	.admin-album-sidebar-copy small { color: #82939a; font-size: .64rem; }
+	.admin-album-list { display: grid; gap: 1rem; }
+	.admin-album-item { display: grid; gap: .95rem; padding: 1rem; border: 1px solid #dbe5e9; border-radius: .75rem; background: #fbfdfe; }
+	.admin-album-item-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+	.admin-album-item-head > div { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: .55rem; row-gap: .16rem; min-width: 0; }
+	.admin-album-item-head strong { color: #263841; font-size: .85rem; }
+	.admin-album-item-head small { grid-column: 2; color: #82939a; font-size: .65rem; }
+	.admin-album-number { display: grid; grid-row: span 2; place-items: center; width: 2rem; height: 2rem; border-radius: .45rem; color: #3c8197; background: #e4f3f7; font: 800 .72rem var(--font-ui); }
+	.admin-danger-button { padding: .4rem .6rem; border: 1px solid #f0c8c8; border-radius: .4rem; color: #b94a4a; background: #fff7f7; cursor: pointer; font-size: .68rem; white-space: nowrap; }
+	.admin-danger-button:hover { color: #8f2f2f; border-color: #dd9a9a; background: #ffefef; }
+	.admin-album-fields { margin: 0; }
+	.admin-album-fields label { display: grid; gap: .35rem; color: #52626b; font-size: .7rem; font-weight: 700; }
+	.admin-album-fields textarea { min-height: 5.5rem; resize: vertical; }
+	.admin-album-cover-preview { display: flex; align-items: center; gap: .5rem; min-height: 2.8rem; padding: .35rem; border: 1px dashed #d6e4e7; border-radius: .45rem; color: #89979d; font-size: .65rem; font-weight: 500; }
+	.admin-album-cover-preview img { width: 2.5rem; height: 2.5rem; border-radius: .35rem; object-fit: cover; }
+	.admin-album-photo-editor { display: grid; gap: .65rem; }
+	.admin-album-photo-editor-head { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
+	.admin-album-photo-editor-head > div { display: grid; gap: .15rem; }
+	.admin-album-photo-editor-head strong { color: #52626b; font-size: .75rem; }
+	.admin-album-photo-editor-head span { color: #89979d; font-size: .64rem; }
+	.admin-album-photo-rows { display: grid; gap: .55rem; }
+	.admin-album-photo-row { display: grid; grid-template-columns: 2rem 3.4rem minmax(10rem, 1.2fr) minmax(8rem, .7fr) auto; align-items: end; gap: .55rem; padding: .55rem; border: 1px solid #dbe5e9; border-radius: .6rem; background: #f8fbfc; }
+	.admin-album-photo-number { display: grid; place-items: center; align-self: center; width: 2rem; height: 2rem; border-radius: .4rem; color: #3c8197; background: #e4f3f7; font: 800 .68rem var(--font-ui); }
+	.admin-album-row-thumb { display: grid; place-items: center; width: 3.4rem; height: 3.4rem; overflow: hidden; border: 1px solid #d6e4e7; border-radius: .4rem; color: #89979d; background: #eef4f5; font-size: .58rem; text-align: center; }
+	.admin-album-row-thumb img { width: 100%; height: 100%; object-fit: cover; }
+	.admin-album-photo-row label { display: grid; gap: .3rem; color: #52626b; font-size: .65rem; font-weight: 700; }
+	.admin-album-photo-row input { min-width: 0; }
+	.admin-album-photo-row .admin-danger-button { align-self: center; }
+	.admin-album-photo-empty { margin: 0; padding: .8rem; border: 1px dashed #d6e4e7; border-radius: .55rem; color: #89979d; font-size: .68rem; text-align: center; }
+	.admin-album-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding-top: .15rem; color: #52626b; }
+	.admin-album-preview-heading strong { font-size: .75rem; }
+	.admin-album-preview-heading span { color: #89979d; font-size: .64rem; }
+	.admin-album-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.2rem, 1fr)); gap: .65rem; }
+	.admin-album-photo-preview { min-width: 0; margin: 0; overflow: hidden; border: 1px solid #dbe5e9; border-radius: .55rem; background: #f4f8f9; }
+	.admin-album-photo-preview img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #eaf0f1; }
+	.admin-album-photo-preview.is-broken img { opacity: .35; }
+	.admin-album-photo-preview figcaption { display: flex; align-items: center; justify-content: space-between; gap: .3rem; padding: .35rem .4rem; color: #66777e; font-size: .62rem; }
+	.admin-album-photo-preview figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.admin-album-photo-preview figcaption button { flex: 0 0 auto; padding: .18rem .3rem; border: 1px solid #efcaca; border-radius: .3rem; color: #b94a4a; background: #fff; cursor: pointer; font-size: .6rem; }
+	.admin-album-preview-empty { grid-column: 1 / -1; margin: 0; padding: 1rem; border: 1px dashed #d6e4e7; border-radius: .55rem; color: #89979d; font-size: .68rem; text-align: center; }
+	.admin-album-upload { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; padding-top: .2rem; border-top: 1px dashed #dbe5e9; color: #65757d; font-size: .7rem; }
+	.admin-album-upload label { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; }
+	.admin-album-upload input[type=file] { width: 15rem; padding: .25rem; border: 1px solid #d6e0e4; border-radius: .45rem; background: white; font-size: .68rem; }
+	.admin-album-upload small { color: #89979d; }
+	.dark .admin-album-sidebar-item { color: #d9e5e9; }
+	.dark .admin-album-sidebar-item:hover { border-color: #405b64; background: #293b43; }
+	.dark .admin-album-sidebar-item.is-selected { border-color: #547f8d; background: #294954; }
+	.dark .admin-album-sidebar-copy strong { color: #edf2f3; }
+	.dark .admin-album-sidebar-copy small, .dark .admin-album-preview-heading span { color: #9cafb6; }
+	.dark .admin-album-item { border-color: #40505a; background: #2d3941; }
+	.dark .admin-album-item-head strong, .dark .admin-albums-editor > label, .dark .admin-album-fields label, .dark .admin-album-preview-heading { color: #edf2f3; }
+	.dark .admin-album-upload { border-color: #40505a; color: #bbcad0; }
+	.dark .admin-album-upload input[type=file] { border-color: #4c5c65; color: #bbcad0; background: #26323a; }
+	.dark .admin-album-photo-editor-head strong, .dark .admin-album-photo-row label { color: #edf2f3; }
+	.dark .admin-album-photo-row { border-color: #40505a; background: #26343b; }
+	.dark .admin-album-row-thumb, .dark .admin-album-photo-empty { border-color: #4c5c65; background: #25323a; color: #9cafb6; }
+	.dark .admin-album-cover-preview, .dark .admin-album-preview-empty { border-color: #4c5c65; color: #9cafb6; }
+	.dark .admin-album-photo-preview { border-color: #40505a; background: #25323a; }
+	.dark .admin-album-photo-preview figcaption { color: #bbcad0; }
+	@media (max-width: 700px) { .admin-album-item-head { align-items: flex-start; flex-direction: column; } .admin-album-item-head .admin-danger-button { align-self: flex-start; } .admin-album-preview-heading { align-items: flex-start; flex-direction: column; } .admin-album-photo-editor-head { align-items: flex-start; flex-direction: column; } .admin-album-photo-row { grid-template-columns: 2rem 3.4rem 1fr auto; } .admin-album-photo-row label:first-of-type { grid-column: 3 / -1; } .admin-album-photo-row label:nth-of-type(2) { grid-column: 3; } .admin-album-photo-row .admin-danger-button { grid-column: 4; grid-row: 2; } .admin-album-upload { align-items: flex-start; flex-direction: column; } .admin-album-upload input[type=file] { width: 100%; } }
+</style>

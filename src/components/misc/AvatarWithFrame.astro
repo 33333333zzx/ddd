@@ -1,0 +1,27 @@
+---
+interface Props {
+	src?: string;
+	frame?: string;
+	frameScale?: number;
+	frameX?: number;
+	frameY?: number;
+	alt?: string;
+	class?: string;
+}
+
+const { src = "/images/avatar.svg", frame = "", frameScale = 1, frameX = 0, frameY = 0, alt = "", class: className } = Astro.props;
+const scale = Number.isFinite(Number(frameScale)) ? Math.min(1.8, Math.max(0.5, Number(frameScale))) : 1;
+const x = Number.isFinite(Number(frameX)) ? Math.min(35, Math.max(-35, Number(frameX))) : 0;
+const y = Number.isFinite(Number(frameY)) ? Math.min(35, Math.max(-35, Number(frameY))) : 0;
+---
+
+<span class:list={["avatar-with-frame", className]} style={`--avatar-frame-scale:${scale};--avatar-frame-x:${x}%;--avatar-frame-y:${y}%`}>
+	<img class="avatar-with-frame-image" src={src || "/images/avatar.svg"} alt={alt} />
+	{frame && <img class="avatar-with-frame-decoration" src={frame} alt="" aria-hidden="true" loading="lazy" />}
+</span>
+
+<style>
+	.avatar-with-frame { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: visible; }
+	.avatar-with-frame-image { position: absolute; inset: 14%; z-index: 0; width: 72%; height: 72%; border-radius: 50%; object-fit: cover; }
+	.avatar-with-frame-decoration { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; object-fit: contain; transform: translate(var(--avatar-frame-x, 0%), var(--avatar-frame-y, 0%)) scale(var(--avatar-frame-scale, 1)); transform-origin: center; }
+</style>

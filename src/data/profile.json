@@ -1,0 +1,13 @@
+{
+  "name": "Your Name",
+  "bio": "记录生活、学习和正在发生的小事。",
+  "avatar": "/images/avatar.svg",
+  "avatarFrame": "",
+  "avatarFrameScale": 1,
+  "avatarFrameX": 0,
+  "avatarFrameY": 0,
+  "role": "你的方向",
+  "skills": ["JavaScript", "Astro"],
+  "interests": ["阅读", "音乐"],
+  "links": []
+}

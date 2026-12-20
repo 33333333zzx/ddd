@@ -1,0 +1,16 @@
+---
+import MusicPlayer from "../components/MusicPlayer.astro";
+import MainGridLayout from "../layouts/MainGridLayout.astro";
+import { parseMusic } from "../utils/music";
+import musicSource from "../data/music.md?raw";
+
+const tracks = parseMusic(musicSource);
+---
+
+<MainGridLayout title="音乐" description="yyn 喜欢的音乐">
+	<MusicPlayer tracks={tracks} />
+</MainGridLayout>
+
+<style>
+	:global(#swup-container:has(.music-player-page)) { width: min(1080px, calc(100vw - 2rem)); max-width: none; justify-self: center; }
+</style>

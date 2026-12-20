@@ -1,0 +1,77 @@
+---
+import { Icon } from "astro-icon/components";
+import { aboutProfile as profile } from "../../data/about-profile";
+import honorsSource from "../../data/honors.md?raw";
+import { formatHonorDate, parseHonors } from "../../utils/honors";
+import { url } from "../../utils/url-utils";
+import { getCollection } from "astro:content";
+import AvatarWithFrame from "../misc/AvatarWithFrame.astro";
+
+const honors = parseHonors(honorsSource);
+const [posts, moments] = await Promise.all([getCollection("posts"), getCollection("diary")]);
+const timeline = [
+	...posts.filter((entry) => entry.data.draft !== true && entry.data.hidden !== true).map((entry) => ({
+		date: new Date(entry.data.published).toISOString().slice(0, 10),
+		title: entry.data.title,
+		detail: entry.data.description || "发布了一篇文章。",
+	})),
+	...moments.filter((entry) => entry.data.draft !== true && entry.data.hidden !== true).map((entry) => ({
+		date: new Date(entry.data.date).toISOString().slice(0, 10),
+		title: entry.data.title,
+		detail: entry.data.excerpt || (entry.data.images.length ? "发布了一条带图片的动态。" : "更新了一条个人动态。"),
+	})),
+].sort((a, b) => b.date.localeCompare(a.date));
+---
+
+<template data-file="whoami">
+	<div class="about-identity">
+		<AvatarWithFrame src={url(profile.avatar)} frame={profile.avatarFrame} frameScale={profile.avatarFrameScale} frameX={profile.avatarFrameX} frameY={profile.avatarFrameY} alt="" class="about-identity-avatar" />
+		<div><h2>{profile.name}</h2><p>{profile.role}</p></div>
+	</div>
+	<p>{profile.bio}</p>
+</template>
+
+<template data-file="skills">
+	<h2>技术栈</h2>
+	<ul class="about-skill-list">
+		{profile.skills.map(skill => <li><code>{skill}</code></li>)}
+	</ul>
+</template>
+
+<template data-file="honors">
+	<h2>个人荣誉</h2>
+	<ol class="about-file-list about-events">
+		{honors.map(honor => (
+			<li>
+				<time datetime={honor.date}>{formatHonorDate(honor.date)}</time>
+				<div><strong>{honor.name}</strong><p>{honor.award || honor.category}</p></div>
+			</li>
+		))}
+	</ol>
+</template>
+
+<template data-file="timeline">
+	<h2>成长时间线</h2>
+	<ol class="about-file-list about-events">
+		{timeline.map(event => (
+			<li>
+				<time datetime={event.date}>{formatHonorDate(event.date)}</time>
+				<div><strong>{event.title}</strong>{event.detail && <p>{event.detail}</p>}</div>
+			</li>
+		))}
+	</ol>
+</template>
+
+<template data-file="interests">
+	<h2>兴趣爱好</h2>
+	<ul class="about-skill-list">{profile.interests.map(interest => <li>{interest}</li>)}</ul>
+</template>
+
+<template data-file="contact">
+	<h2>联系方式</h2>
+	<ul class="about-file-list">
+		{profile.contact.map(link => (
+			<li><a href={link.href}>{link.name} <Icon name="material-symbols:arrow-outward-rounded" /></a></li>
+		))}
+	</ul>
+</template>

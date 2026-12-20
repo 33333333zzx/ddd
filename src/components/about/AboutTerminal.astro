@@ -1,0 +1,80 @@
+---
+import { Icon } from "astro-icon/components";
+import { aboutProfile } from "../../data/about-profile";
+import { terminalTiming } from "../../scripts/about-command-registry";
+import { url } from "../../utils/url-utils";
+import ArchiveTemplates from "./ArchiveTemplates.astro";
+import BootScreen from "./BootScreen.astro";
+import "../../styles/about-terminal.css";
+---
+
+<about-terminal class="about-terminal" data-secret={aboutProfile.secret}
+	style={`--archive-motion: ${terminalTiming.archiveMotion}ms`}>
+	<BootScreen />
+	<div class="about-terminal-app" data-terminal-app>
+		<header class="about-terminal-top" data-terminal-chrome>
+			<div class="about-terminal-tab"><Icon name="material-symbols:terminal-rounded" /><strong>about</strong><span>— zsh</span></div>
+			<div class="about-terminal-actions">
+				<span class="about-terminal-status" data-terminal-status role="status">ready</span>
+				<button type="button" data-terminal-reset aria-label="重新开始探索" title="重新开始探索"><Icon name="material-symbols:restart-alt-rounded" /></button>
+				<a href={url("/")} aria-label="返回博客首页" title="返回博客首页"><Icon name="material-symbols:home-outline-rounded" /><span>返回博客</span></a>
+			</div>
+		</header>
+
+		<div class="about-terminal-stage">
+			<div class="about-terminal-background" data-terminal-background>
+				<div class="about-terminal-pane">
+					<span>TERMINAL <span class="about-terminal-muted">/</span> guest</span>
+					<div>
+						<button type="button" data-command="help">help</button>
+						<button type="button" data-reopen hidden>打开档案 <Icon name="material-symbols:arrow-outward-rounded" /></button>
+					</div>
+				</div>
+				<div class="about-terminal-output" data-terminal-output role="log" aria-label="终端输出" aria-live="polite" tabindex="0"></div>
+			</div>
+			<div class="about-archive-layer" data-archive-layer hidden>
+				<section class="about-archive-window" data-archive-window role="dialog" aria-labelledby="about-archive-title" tabindex="-1">
+					<header class="about-archive-header">
+						<span id="about-archive-title" data-archive-path></span>
+						<button type="button" data-close-archive aria-label="关闭档案窗口" title="关闭档案窗口"><Icon name="material-symbols:close-rounded" /></button>
+					</header>
+					<div class="about-archive-body" data-archive-body tabindex="0"></div>
+				</section>
+			</div>
+		</div>
+
+		<form class="about-terminal-form" data-terminal-form>
+			<div class="about-terminal-inputrow">
+				<label for="about-command-input">guest@about:~ $</label>
+				<input id="about-command-input" data-terminal-input autocomplete="off" autocapitalize="off" spellcheck="false"
+					enterkeyhint="go" maxlength="180" aria-label="输入终端指令" aria-describedby="about-terminal-keys" placeholder="输入指令…" />
+				<button type="submit" title="执行指令" aria-label="执行指令"><Icon name="material-symbols:keyboard-return-rounded" /></button>
+			</div>
+			<p class="about-terminal-keys" id="about-terminal-keys" data-terminal-keys>Tab 补全 · ↑ ↓ 历史 · Ctrl+L 清屏</p>
+		</form>
+
+		<footer class="about-terminal-bottom" data-terminal-chrome>
+			<span>~/about · guest session</span><span data-terminal-count></span>
+		</footer>
+	</div>
+	<ArchiveTemplates />
+	<noscript>
+		<p class="about-terminal-noscript">此页面需要 JavaScript。<a href={url("/")}>返回博客首页</a></p>
+	</noscript>
+</about-terminal>
+
+<script>
+	import { mountAboutTerminal } from "../../scripts/about-terminal";
+
+	class AboutTerminal extends HTMLElement {
+		private dispose?: () => void;
+
+		connectedCallback() { this.dispose ??= mountAboutTerminal(this); }
+		disconnectedCallback() {
+			this.dispose?.();
+			this.dispose = undefined;
+		}
+	}
+
+	if (!customElements.get("about-terminal")) customElements.define("about-terminal", AboutTerminal);
+</script>

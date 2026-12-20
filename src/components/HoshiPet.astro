@@ -1,0 +1,252 @@
+---
+import { Icon } from "astro-icon/components";
+import { url } from "../utils/url-utils";
+---
+
+<div id="hoshi-pet" data-motion="walk" data-mode="animated" aria-label="猫耳桌宠">
+	<div class="hs-hit" id="hs-hit" role="button" tabindex="0" aria-label="点击摸摸猫耳桌宠，按住可拖动" title="点击摸摸 · 按住拖动">
+		<div class="hs-shadow" aria-hidden="true"></div>
+		<div class="hs-art">
+			<img class="hs-frame hs-walk" src={url("/images/demo-avatar.png")} alt="" draggable="false" />
+			<img class="hs-frame hs-peek" src={url("/images/demo-avatar.png")} alt="" draggable="false" />
+			<img class="hs-frame hs-run" src={url("/images/demo-avatar.png")} alt="" draggable="false" />
+			<img class="hs-frame hs-still" src={url("/images/demo-avatar.png")} alt="" draggable="false" />
+		</div>
+	</div>
+	<div class="hs-speech" id="hs-speech" role="status" aria-live="polite"></div>
+	<button class="hs-settings" id="hs-settings" type="button" aria-label="打开桌宠设置" aria-expanded="false" aria-controls="hs-panel" title="桌宠设置"><Icon name="material-symbols:settings-outline-rounded" /></button>
+	<div class="hs-panel" id="hs-panel" role="group" aria-label="桌宠设置" aria-hidden="true" inert>
+		<div class="hs-panel-head"><strong>猫耳桌宠</strong><button type="button" id="hs-close" aria-label="关闭桌宠设置"><Icon name="material-symbols:close-rounded" /></button></div>
+		<div class="hs-field-title">动作</div>
+		<div class="hs-actions" role="group" aria-label="选择动作">
+			<button type="button" data-motion="walk" aria-pressed="true">散步</button>
+			<button type="button" data-motion="peek" aria-pressed="false">探头</button>
+			<button type="button" data-motion="run" aria-pressed="false">小跑</button>
+		</div>
+		<div class="hs-field-title">动画方式</div>
+		<div class="hs-modes" role="group" aria-label="动画方式"><button type="button" data-mode="animated" aria-pressed="true">动态</button><button type="button" data-mode="static" aria-pressed="false">静态</button></div>
+		<label class="hs-auto"><span>自主散步</span><input id="hs-auto" type="checkbox" checked /></label>
+		<label class="hs-range"><span>速度 <output id="hs-speed-value">1.0×</output></span><input id="hs-speed" type="range" min="0.5" max="1.7" step="0.1" value="1" /></label>
+		<label class="hs-range"><span>大小 <output id="hs-size-value">150px</output></span><input id="hs-size" type="range" min="110" max="220" step="2" value="150" /></label>
+		<div class="hs-panel-commands"><button type="button" id="hs-reset"><Icon name="material-symbols:restart-alt-rounded" />回到角落</button><button type="button" id="hs-hide"><Icon name="material-symbols:visibility-off-outline-rounded" />收起</button></div>
+	</div>
+	<button class="hs-launcher" id="hs-launcher" type="button" aria-label="唤出桌宠" title="唤出桌宠"><img src={url("/images/demo-avatar.png")} alt="" /></button>
+</div>
+
+<style is:global>
+	#hoshi-pet { --hs-size: 150px; position: fixed; z-index: 9999; width: var(--hs-size); height: var(--hs-size); right: 18px; bottom: 12px; color: #55476a; font-family: var(--font-ui, "Noto Sans SC", sans-serif); user-select: none; -webkit-user-select: none; pointer-events: none; }
+	#hoshi-pet * { box-sizing: border-box; }
+	#hoshi-pet button { font: inherit; cursor: pointer; }
+	#hoshi-pet button:focus-visible, #hoshi-pet .hs-hit:focus-visible, #hoshi-pet input:focus-visible { outline: 2px solid #a874bd; outline-offset: 2px; }
+	#hoshi-pet .hs-hit { position: absolute; inset: 0; cursor: grab; touch-action: none; pointer-events: auto; outline: none; }
+	#hoshi-pet .hs-hit.is-dragging { cursor: grabbing; }
+	#hoshi-pet .hs-art { position: absolute; inset: 0; transform: scaleX(var(--hs-direction, 1)); transition: transform 220ms ease; }
+	#hoshi-pet .hs-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; opacity: 0; transform: translateY(7px) scale(.96); transition: opacity 260ms ease, transform 300ms ease; pointer-events: none; -webkit-user-drag: none; }
+	#hoshi-pet[data-motion="walk"][data-mode="animated"] .hs-walk, #hoshi-pet[data-motion="peek"][data-mode="animated"] .hs-peek, #hoshi-pet[data-motion="run"][data-mode="animated"] .hs-run, #hoshi-pet[data-mode="static"] .hs-still { opacity: 1; transform: translateY(0) scale(1); }
+	#hoshi-pet .hs-peek { width: 132%; height: 77%; left: -16%; top: auto; bottom: 4%; }
+	#hoshi-pet .hs-run { width: 105%; left: -2.5%; }
+	#hoshi-pet .hs-still { width: 95%; height: 97%; left: 2.5%; top: 2%; }
+	#hoshi-pet[data-mode="static"] .hs-still { animation: hs-bob 3.1s ease-in-out infinite; }
+	#hoshi-pet .hs-shadow { position: absolute; left: 25%; bottom: 3%; width: 50%; height: 6%; border-radius: 50%; background: radial-gradient(ellipse, #6853864d, transparent 75%); filter: blur(4px); }
+	#hoshi-pet .hs-speech { position: fixed; left: 0; top: 0; z-index: 2; width: max-content; max-width: min(210px, calc(100vw - 24px)); padding: 8px 12px; border: 1px solid #f0d9eb; border-radius: 7px; color: #765d8c; background: #fffdfef2; box-shadow: 0 9px 24px #bd9bc733; font-size: 12px; line-height: 1.4; opacity: 0; transform: translateY(6px); transition: opacity 180ms ease, transform 180ms ease; }
+	#hoshi-pet .hs-speech.is-visible { opacity: 1; transform: translateY(0); }
+	#hoshi-pet .hs-settings { position: absolute; right: -3px; bottom: 3px; z-index: 2; display: grid; place-items: center; width: 29px; height: 29px; padding: 0; border: 1px solid #ead8ee; border-radius: 50%; color: #8c6b9c; background: #fffdfef0; box-shadow: 0 3px 12px #9b7fa92e; pointer-events: auto; }
+	#hoshi-pet .hs-settings svg, #hoshi-pet .hs-panel svg { width: 17px; height: 17px; }
+	#hoshi-pet .hs-panel { position: fixed; left: 0; top: 0; z-index: 3; width: min(238px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 14px; border: 1px solid #eadce9; border-radius: 8px; color: #55476a; background: #fffdfef2; box-shadow: 0 12px 34px #715b8b3d; backdrop-filter: blur(14px); opacity: 0; transform: translateY(6px); transition: opacity 180ms ease, transform 180ms ease; }
+	#hoshi-pet[data-panel="open"] .hs-panel { opacity: 1; transform: none; pointer-events: auto; }
+	#hoshi-pet .hs-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 9px; border-bottom: 1px solid #eee4ee; font-size: 14px; }
+	#hoshi-pet .hs-panel-head button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; color: #806c91; background: transparent; }
+	#hoshi-pet .hs-field-title { margin: 13px 0 7px; color: #91819e; font-size: 11px; font-weight: 700; }
+	#hoshi-pet .hs-actions, #hoshi-pet .hs-modes { display: grid; gap: 5px; }
+	#hoshi-pet .hs-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	#hoshi-pet .hs-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	#hoshi-pet .hs-actions button, #hoshi-pet .hs-modes button { min-height: 33px; padding: 4px; border: 1px solid #e9dfe9; border-radius: 5px; color: #806e8d; background: #fff; font-size: 11px; }
+	#hoshi-pet .hs-actions button[aria-pressed="true"], #hoshi-pet .hs-modes button[aria-pressed="true"] { border-color: #d5a8ce; color: #754b82; background: #faeff8; font-weight: 700; }
+	#hoshi-pet .hs-auto, #hoshi-pet .hs-range { display: flex; justify-content: space-between; gap: 8px; margin-top: 13px; font-size: 11px; }
+	#hoshi-pet .hs-auto { align-items: center; }
+	#hoshi-pet .hs-auto input { width: 17px; height: 17px; margin: 0; accent-color: #bd86bd; }
+	#hoshi-pet .hs-range { flex-direction: column; }
+	#hoshi-pet .hs-range span { display: flex; justify-content: space-between; }
+	#hoshi-pet .hs-range output { color: #a878af; font-weight: 700; }
+	#hoshi-pet .hs-range input { width: 100%; margin: 0; accent-color: #bd86bd; }
+	#hoshi-pet .hs-panel-commands { display: flex; justify-content: space-between; gap: 7px; margin-top: 16px; }
+	#hoshi-pet .hs-panel-commands button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 5px 8px; border: 1px solid #e9dfe9; border-radius: 5px; color: #765d85; background: #fff; font-size: 11px; }
+	#hoshi-pet .hs-launcher { display: none; position: absolute; inset: 0; width: 52px; height: 52px; padding: 4px; overflow: hidden; border: 1px solid #ead8ee; border-radius: 50%; background: #fff; box-shadow: 0 6px 19px #9b7fa94d; pointer-events: auto; }
+	#hoshi-pet .hs-launcher img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
+	#hoshi-pet.is-hidden { width: 52px; height: 52px; }
+	#hoshi-pet.is-hidden .hs-hit, #hoshi-pet.is-hidden .hs-settings, #hoshi-pet.is-hidden .hs-panel, #hoshi-pet.is-hidden .hs-speech { display: none; }
+	#hoshi-pet.is-hidden .hs-launcher { display: block; }
+	#hoshi-pet .hs-footprint { position: absolute; left: 50%; bottom: 7%; color: #ba94ca; font-size: 11px; pointer-events: none; animation: hs-footprint 1.3s ease-out forwards; }
+	@keyframes hs-bob { 50% { transform: translateY(-5px) rotate(1deg); } }
+	@keyframes hs-footprint { to { opacity: 0; transform: translateY(8px) scale(.7); } }
+	@media (max-width: 600px) { #hoshi-pet { --hs-size: 130px; } #hoshi-pet .hs-panel { width: min(235px, calc(100vw - 24px)); } }
+	@media (prefers-reduced-motion: reduce) { #hoshi-pet .hs-frame, #hoshi-pet .hs-art, #hoshi-pet .hs-panel, #hoshi-pet .hs-speech { transition: none; } #hoshi-pet .hs-still, #hoshi-pet .hs-footprint { animation: none !important; } }
+</style>
+
+<script is:inline>
+	(() => {
+		const root = document.getElementById('hoshi-pet');
+		if (!root || root.dataset.initialized === 'true') return;
+		root.dataset.initialized = 'true';
+		const get = (selector) => root.querySelector(selector);
+		const key = 'yyn-hoshi-gif-v1';
+		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		let saved = {};
+		try { saved = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch {}
+		const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+		const defaultSize = innerWidth <= 600 ? 130 : 150;
+		const state = {
+			size: Number.isFinite(saved.size) ? clamp(saved.size, 110, 220) : defaultSize,
+			speed: Number.isFinite(saved.speed) ? clamp(saved.speed, .5, 1.7) : 1,
+			auto: typeof saved.auto === 'boolean' ? saved.auto : !reducedMotion,
+			mode: saved.mode === 'static' || saved.mode === 'animated' ? saved.mode : reducedMotion ? 'static' : 'animated',
+			hidden: !!saved.hidden,
+			position: saved.position && Number.isFinite(saved.position.x) && Number.isFinite(saved.position.y) ? saved.position : null,
+		};
+		let x = state.position ? state.position.x : innerWidth - state.size - 18;
+		let y = state.position ? state.position.y : innerHeight - state.size - 12;
+		let motion = 'walk', direction = -1, velocity = 0, lastTime = 0;
+		let nextMotion = performance.now() + 3900, manualUntil = 0, footTimer = 0;
+		let drag = null, speechTimer = null;
+		const save = () => { try { localStorage.setItem(key, JSON.stringify(state)); } catch {} };
+		function clampPosition() {
+			x = clamp(x, 4, Math.max(4, innerWidth - state.size - 4));
+			y = clamp(y, 4, Math.max(4, innerHeight - state.size - 4));
+			root.style.left = Math.round(x) + 'px';
+			root.style.top = Math.round(y) + 'px';
+			root.style.right = 'auto';
+			root.style.bottom = 'auto';
+		}
+		function positionSpeech() {
+			const bubble = get('#hs-speech');
+			const width = bubble.offsetWidth, height = bubble.offsetHeight;
+			bubble.style.left = Math.round(clamp(x + state.size / 2 - width / 2, 12, Math.max(12, innerWidth - width - 12))) + 'px';
+			bubble.style.top = Math.round(clamp(y - height - 8, 12, Math.max(12, innerHeight - height - 12))) + 'px';
+		}
+		function say(message) {
+			if (state.hidden) return;
+			const bubble = get('#hs-speech');
+			bubble.textContent = message;
+			bubble.classList.add('is-visible');
+			positionSpeech();
+			clearTimeout(speechTimer);
+			speechTimer = setTimeout(() => bubble.classList.remove('is-visible'), 1900);
+		}
+		function positionPanel() {
+			const panel = get('#hs-panel');
+			const width = panel.offsetWidth, height = panel.offsetHeight;
+			const left = x >= width + 24 ? x - width - 12 : x + state.size + 12;
+			panel.style.left = Math.round(clamp(left, 12, Math.max(12, innerWidth - width - 12))) + 'px';
+			panel.style.top = Math.round(clamp(y + state.size - height, 12, Math.max(12, innerHeight - height - 12))) + 'px';
+		}
+		function openPanel(open) {
+			root.dataset.panel = open ? 'open' : 'closed';
+			get('#hs-settings').setAttribute('aria-expanded', String(open));
+			get('#hs-panel').setAttribute('aria-hidden', String(!open));
+			get('#hs-panel').inert = !open;
+			velocity = 0;
+			if (!open) nextMotion = performance.now() + 1800;
+			if (open) positionPanel();
+		}
+		function update() {
+			root.dataset.motion = motion;
+			root.dataset.mode = state.mode;
+			root.style.setProperty('--hs-size', state.size + 'px');
+			root.style.setProperty('--hs-direction', direction);
+			root.classList.toggle('is-hidden', state.hidden);
+			get('#hs-auto').checked = state.auto;
+			get('#hs-speed').value = state.speed;
+			get('#hs-speed-value').textContent = state.speed.toFixed(1) + '×';
+			get('#hs-size').value = state.size;
+			get('#hs-size-value').textContent = state.size + 'px';
+			root.querySelectorAll('[data-motion]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.motion === motion)));
+			root.querySelectorAll('[data-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode)));
+			if (root.dataset.panel === 'open') positionPanel();
+			save();
+		}
+		function setMotion(next, duration = 3000) {
+			motion = next;
+			velocity = 0;
+			manualUntil = next === 'peek' ? performance.now() + duration : 0;
+			nextMotion = performance.now() + duration + 350;
+			update();
+		}
+		function interact() {
+			setMotion('peek', 2200);
+			say(['摸摸头～', '今天也要开心呀 ♡', '喵呜～', '要不要一起发呆？'][Math.floor(Math.random() * 4)]);
+		}
+		function footprint() {
+			if (state.mode === 'static' || reducedMotion) return;
+			const mark = document.createElement('span');
+			mark.className = 'hs-footprint';
+			mark.textContent = '✧';
+			root.append(mark);
+			setTimeout(() => mark.remove(), 1400);
+		}
+		function tick(time) {
+			if (!root.isConnected) return;
+			const dt = Math.min(.05, Math.max(0, (time - lastTime) / 1000 || 0));
+			lastTime = time;
+			if (!drag && root.dataset.panel !== 'open' && !state.hidden && state.auto && state.mode === 'animated' && !document.hidden) {
+				if (time >= nextMotion && time >= manualUntil) {
+					if (motion === 'peek') { direction = Math.random() < .5 ? -1 : 1; setMotion(Math.random() < .22 ? 'run' : 'walk', 2900 + Math.random() * 2800); }
+					else setMotion('peek', 1500 + Math.random() * 1300);
+				}
+				let target = motion === 'peek' || time < manualUntil ? 0 : direction * 38 * state.speed * (motion === 'run' ? 1.3 : 1);
+				if ((x >= innerWidth - state.size - 17 && target > 0) || (x <= 13 && target < 0)) { direction *= -1; target *= -1; root.style.setProperty('--hs-direction', direction); }
+				velocity += (target - velocity) * Math.min(1, dt * 4.6);
+				const previous = x;
+				x = clamp(x + velocity * dt, 4, Math.max(4, innerWidth - state.size - 4));
+				if (Math.abs(previous - x) > .03) { footTimer += dt; if (footTimer > .45) { footTimer = 0; footprint(); } }
+				root.style.left = Math.round(x) + 'px';
+				if (get('#hs-speech').classList.contains('is-visible')) positionSpeech();
+			}
+			requestAnimationFrame(tick);
+		}
+		const hit = get('#hs-hit');
+		hit.addEventListener('pointerdown', event => {
+			if (event.pointerType === 'mouse' && event.button !== 0) return;
+			event.preventDefault();
+			drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x, y, moved: false };
+			hit.classList.add('is-dragging');
+			hit.setPointerCapture(event.pointerId);
+			velocity = 0;
+		});
+		hit.addEventListener('pointermove', event => {
+			if (!drag || event.pointerId !== drag.id) return;
+			const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+			if (Math.hypot(dx, dy) > 7) drag.moved = true;
+			if (!drag.moved) return;
+			x = drag.x + dx;
+			y = drag.y + dy;
+			clampPosition();
+			if (root.dataset.panel === 'open') positionPanel();
+			positionSpeech();
+		});
+		function finishDrag(event) {
+			if (!drag || event.pointerId !== drag.id) return;
+			const moved = drag.moved;
+			drag = null;
+			hit.classList.remove('is-dragging');
+			if (moved) { state.position = { x, y }; save(); setMotion('peek', 1500); say('把我放在这里啦～'); }
+			else interact();
+		}
+		hit.addEventListener('pointerup', finishDrag);
+		hit.addEventListener('pointercancel', event => { if (drag?.id === event.pointerId) { drag = null; hit.classList.remove('is-dragging'); } });
+		hit.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); interact(); } });
+		get('#hs-settings').addEventListener('click', () => openPanel(root.dataset.panel !== 'open'));
+		get('#hs-close').addEventListener('click', () => openPanel(false));
+		root.querySelectorAll('[data-motion]').forEach(button => button.addEventListener('click', () => { setMotion(button.dataset.motion, button.dataset.motion === 'peek' ? 2300 : 3000); if (button.dataset.motion === 'run') say('冲呀！ ✨'); }));
+		root.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => { state.mode = button.dataset.mode; update(); }));
+		get('#hs-auto').addEventListener('change', event => { state.auto = event.target.checked; nextMotion = performance.now() + 2200; update(); });
+		get('#hs-speed').addEventListener('input', event => { state.speed = Number(event.target.value); update(); });
+		get('#hs-size').addEventListener('input', event => { const old = state.size; state.size = Number(event.target.value); y += old - state.size; clampPosition(); update(); });
+		get('#hs-reset').addEventListener('click', () => { x = innerWidth - state.size - 18; y = innerHeight - state.size - 12; direction = -1; state.position = null; clampPosition(); setMotion('walk'); say('回到角落啦～'); });
+		get('#hs-hide').addEventListener('click', () => { state.hidden = true; openPanel(false); update(); });
+		get('#hs-launcher').addEventListener('click', () => { state.hidden = false; update(); say('我回来啦～'); });
+		window.addEventListener('resize', () => { clampPosition(); if (root.dataset.panel === 'open') positionPanel(); positionSpeech(); });
+		clampPosition();
+		update();
+		requestAnimationFrame(tick);
+	})();
+</script>

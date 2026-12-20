@@ -1,0 +1,623 @@
+---
+import { Icon } from "astro-icon/components";
+import guestbookSource from "../data/guestbook.md?raw";
+import { parseGuestbook } from "../utils/guestbook";
+import { profileConfig } from "../config";
+import { url } from "../utils/url-utils";
+import AvatarWithFrame from "./misc/AvatarWithFrame.astro";
+import "../styles/cloud-guestbook.css";
+const guestbook = parseGuestbook(guestbookSource);
+
+interface Props {
+	title?: string;
+	description?: string;
+	compact?: boolean;
+}
+
+const {
+	title = guestbook.title,
+	description = guestbook.description,
+	compact = false,
+} = Astro.props;
+// Astro dev does not serve Cloudflare Pages Functions.
+const previewIds = import.meta.env.DEV && !compact
+	? await fetch("/api/guestbook/owner", { signal: AbortSignal.timeout(5000) })
+		.then(async response => response.ok ? (await response.json()).ids : undefined)
+		.catch(() => undefined)
+	: undefined;
+const commentOrigin = guestbook.envId ? new URL(guestbook.envId, Astro.url).origin : "";
+---
+
+{commentOrigin && <link rel="preconnect" href={commentOrigin} crossorigin />}
+<link rel="preload" as="script" href={url("/vendor/twikoo-2.0.17.min.js")} />
+<section class:list={["guestbook-panel", { "twikoo-comments": compact, "cloud-post-office": !compact }]} aria-labelledby="guestbook-title">
+	{!compact && <header class="visitor-book">
+		<img class="book-scene" src="/images/demo-banner.png" alt="" />
+		<div class="book-intro">
+			<a href="/about/"><AvatarWithFrame src={profileConfig.avatar} frame={profileConfig.avatarFrame} frameScale={profileConfig.avatarFrameScale} frameX={profileConfig.avatarFrameX} frameY={profileConfig.avatarFrameY} alt="" />{profileConfig.name}</a>
+			<h1 id="guestbook-title">{title}<Icon name="material-symbols:local-florist-rounded" /></h1>
+			<p>{description}</p>
+		</div>
+		<button class="book-lucky" type="button" disabled title="随机翻看一条留言">
+			<img src="/images/demo-avatar.png" alt="" />
+			<span><Icon name="material-symbols:shuffle-rounded" />随手翻翻</span>
+		</button>
+	</header>}
+	{!compact && <div class="book-tools">
+		<h2><Icon name="material-symbols:auto-stories-outline-rounded" />大家的留言 <span data-cloud-total></span></h2>
+		<button data-write type="button" aria-expanded="false" aria-controls="book-form" disabled>
+			<Icon name="material-symbols:edit-note-rounded" /><span>写留言</span>
+		</button>
+	</div>}
+	{compact &&
+	<div class="guestbook-heading">
+		<div>
+			<span class="guestbook-kicker">WALL OF WORDS</span>
+			<h1 id="guestbook-title">{title}</h1>
+		</div>
+		<p>{description}</p>
+	</div>}
+
+	<div
+		id="twikoo"
+		class="twikoo-container"
+		data-env-id={guestbook.envId}
+		data-client-url={url("/vendor/twikoo-2.0.17.min.js")}
+		data-preview-ids={Array.isArray(previewIds) ? JSON.stringify(previewIds) : undefined}
+		data-owner-enabled={!compact ? "true" : "false"}
+		data-owner-name={profileConfig.name}
+		data-owner-avatar={url(profileConfig.avatar || "/images/avatar.svg")}
+		data-owner-avatar-frame={profileConfig.avatarFrame ? url(profileConfig.avatarFrame) : ""}
+		data-owner-avatar-frame-scale={profileConfig.avatarFrameScale ?? 1}
+		data-owner-avatar-frame-x={`${profileConfig.avatarFrameX ?? 0}%`}
+		data-owner-avatar-frame-y={`${profileConfig.avatarFrameY ?? 0}%`}
+		aria-live="polite"
+	></div>
+	{!compact && <div class="cloud-preview-layer" data-cloud-preview hidden>
+		<div class="cloud-preview-modal" role="dialog" aria-modal="true" aria-labelledby="cloud-preview-title">
+			<button type="button" class="cloud-preview-close" data-cloud-preview-close aria-label="关闭预览">×</button>
+			<h3 id="cloud-preview-title">留言预览</h3>
+			<div class="cloud-preview-paper"><div class="cloud-preview-author"><span>☁</span><strong data-cloud-preview-name>匿名来客</strong><span data-cloud-preview-mood>☁ 软绵绵</span></div><p data-cloud-preview-body>……</p></div>
+			<div class="cloud-preview-foot">你的话很珍贵，谢谢愿意分享 ♡</div>
+		</div>
+	</div>}
+</section>
+
+<script>
+	type TwikooInitOptions = {
+		envId: string;
+		el: string;
+		lang: string;
+		showAdminEntry?: boolean;
+		onSubmit?: (comment: { nick: string; mail: string; comment: string; markdown: string }) => Promise<void>;
+		onCommentLoaded?: () => void;
+	};
+	type TwikooInitializer = (options: TwikooInitOptions) => Promise<unknown> | unknown;
+	type TwikooClient = TwikooInitializer | {
+		init?: TwikooInitializer;
+		default?: TwikooInitializer;
+	};
+
+	declare global {
+		interface Window {
+			twikoo?: TwikooClient;
+			__yynTwikooStyle?: string;
+		}
+	}
+
+	let twikooLoadPromise: Promise<void> | undefined;
+	let cloudObserver: MutationObserver | undefined;
+	let cloudController: AbortController | undefined;
+	const ownerEndpoint = "/api/guestbook/owner";
+	let ownerEmail = "";
+	let ownerIdsPromise: Promise<Set<string> | null> | undefined;
+	let ownerSyncing = false;
+	let ownerSyncQueued = false;
+
+	const fetchOwnerIds = async (): Promise<Set<string> | null> => {
+		try {
+			const response = await fetch(ownerEndpoint, { credentials: "same-origin" });
+			if (!response.ok) return null;
+			const data = await response.json() as { ids?: string[] };
+			return new Set(data.ids || []);
+		} catch { return null; }
+	};
+
+	const syncOwnerComments = async (element: HTMLElement) => {
+		if (ownerSyncing) { ownerSyncQueued = true; return; }
+		ownerSyncing = true;
+		try {
+			const ownerName = element.dataset.ownerName || "站长";
+			const ownerAvatar = element.dataset.ownerAvatar || "";
+			let claimed = false;
+			if (ownerEmail) {
+				for (const link of element.querySelectorAll<HTMLAnchorElement>('a[href*="/owner-proof/"]')) {
+					const token = new URL(link.href).pathname.match(/^\/owner-proof\/([a-f0-9-]{36})\/?$/i)?.[1];
+					const commentId = link.closest<HTMLElement>(".tk-comment[id]")?.id;
+					if (!token || !commentId || link.dataset.claimed) continue;
+					const response = await fetch(ownerEndpoint, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", token, commentId }) }).catch(() => null);
+					if (response?.ok) { link.dataset.claimed = "true"; claimed = true; }
+				}
+			}
+			if (claimed) ownerIdsPromise = fetchOwnerIds();
+			const verified = await (ownerIdsPromise ??= fetchOwnerIds());
+			if (!verified) return;
+			for (const comment of element.querySelectorAll<HTMLElement>(".tk-comment[id]")) {
+				const nick = comment.querySelector<HTMLElement>(":scope > .tk-main .tk-nick");
+				if (!verified.has(comment.id)) {
+					if (ownerEmail && nick?.textContent?.trim() === ownerName && !comment.querySelector(":scope > .tk-main .guestbook-adopt-owner")) {
+						const button = document.createElement("button");
+						button.type = "button";
+						button.className = "guestbook-adopt-owner";
+						button.textContent = "认领为站长";
+						button.title = "仅认领你本人发表的留言";
+						button.addEventListener("click", async () => {
+							button.disabled = true;
+							const response = await fetch(ownerEndpoint, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "adopt", commentId: comment.id }) }).catch(() => null);
+							if (response?.ok) { ownerIdsPromise = fetchOwnerIds(); void syncOwnerComments(element); }
+							else { button.disabled = false; button.title = "认证失败，请稍后重试"; }
+						});
+						nick.after(button);
+					}
+					continue;
+				}
+				if (comment.dataset.ownerVerified === "true") continue;
+				comment.querySelector(":scope > .tk-main .guestbook-adopt-owner")?.remove();
+				if (nick) {
+					nick.textContent = ownerName;
+					const badge = document.createElement("span");
+					badge.className = "guestbook-owner-badge";
+					badge.textContent = "站长";
+					nick.after(badge);
+				}
+				const avatar = comment.querySelector<HTMLElement>(":scope > .tk-avatar");
+				if (avatar) {
+					const image = document.createElement("img");
+					image.src = ownerAvatar;
+					image.alt = ownerName;
+					avatar.replaceChildren(image);
+				}
+				comment.dataset.ownerVerified = "true";
+			}
+		} finally {
+			ownerSyncing = false;
+			if (ownerSyncQueued) { ownerSyncQueued = false; void syncOwnerComments(element); }
+			else element.classList.remove("owner-pending");
+		}
+	};
+
+	const enhanceCloudGuestbook = (element: HTMLElement) => {
+		const page = element.closest<HTMLElement>(".cloud-post-office");
+		if (!page) return;
+		cloudObserver?.disconnect();
+		cloudController?.abort();
+		const controller = new AbortController();
+		cloudController = controller;
+		const form = element.querySelector<HTMLElement>(".tk-comments > .tk-submit");
+		const wall = element.querySelector<HTMLElement>(".tk-comments-container");
+		if (!form || !wall) return;
+		const toggle = page.querySelector<HTMLButtonElement>("[data-write]")!;
+		form.id = "book-form";
+		toggle.disabled = false;
+		toggle.addEventListener("click", () => {
+			const open = toggle.getAttribute("aria-expanded") !== "true";
+			toggle.setAttribute("aria-expanded", String(open));
+			toggle.querySelector("span")!.textContent = open ? "收起" : "写留言";
+			if (open) form.querySelector<HTMLTextAreaElement>("textarea")?.focus({preventScroll:true});
+		}, { signal:controller.signal });
+		if (!form.querySelector(".cloud-moods")) {
+			const fields = form.querySelector<HTMLElement>(".tk-col");
+			const textarea = fields?.querySelector<HTMLTextAreaElement>("textarea");
+			if (fields && textarea) {
+				const tip = document.createElement("div");
+				tip.className = "cloud-email-tip";
+				tip.textContent = "邮箱仅用于接收回复提醒，不会公开。";
+				fields.querySelector(".tk-meta-input")?.after(tip);
+				const mood = document.createElement("div");
+				mood.className = "cloud-moods";
+				mood.innerHTML = '<strong>此刻的心情</strong><div><button type="button" class="is-selected" data-mood="☁ 软绵绵">☁ 软绵绵</button><button type="button" data-mood="☀ 小晴天">☀ 小晴天</button><button type="button" data-mood="♡ 心动中">♡ 心动中</button><button type="button" data-mood="☾ 想做梦">☾ 想做梦</button></div>';
+				textarea.closest(".tk-textarea")?.before(mood);
+				textarea.placeholder = "嗨，今天想说些什么呢？\n可以分享开心的小事，也可以留下一个愿望……";
+			}
+			form.querySelector<HTMLInputElement>('input[name="nick"]')?.setAttribute("placeholder", "怎么称呼你呢");
+			form.querySelector<HTMLInputElement>('input[name="mail"]')?.setAttribute("placeholder", "用于收到回复提醒");
+			form.querySelector<HTMLInputElement>('input[name="link"]')?.setAttribute("placeholder", "https://...");
+		}
+		if (!wall.querySelector(".cloud-search")) {
+			const search = document.createElement("label");
+			search.className = "cloud-search";
+			search.innerHTML = '<span aria-hidden="true">⌕</span><input type="search" placeholder="搜索留言" aria-label="搜索留言" />';
+			wall.querySelector(".tk-comments-title")?.append(search);
+
+			const empty = document.createElement("p");
+			empty.className = "cloud-search-empty";
+			empty.textContent = "没有找到相关留言";
+			empty.hidden = true;
+			wall.querySelector(".tk-comments-title")?.after(empty);
+		}
+		const preview = page.querySelector<HTMLElement>("[data-cloud-preview]");
+		const closePreview = () => {
+			if (preview) preview.hidden = true;
+			document.body.classList.remove("cloud-preview-active");
+		};
+		const moods = new Map([["☀ 小晴天","sun"],["☁ 软绵绵","sky"],["♡ 心动中","heart"],["☾ 想做梦","moon"]]);
+		function decorateMood(comment: HTMLElement) {
+			const main = comment.querySelector(":scope > .tk-main");
+			const meta = main?.querySelector(":scope > .tk-row .tk-meta");
+			const paragraph = main?.querySelector(":scope > .tk-content > span > p:first-child");
+			const first = paragraph?.firstChild;
+			if (!meta || !(first instanceof Text) || first.nextSibling?.nodeName !== "BR") return;
+			const label = first.data.trim();
+			const tone = moods.get(label);
+			if (!tone) return;
+			comment.dataset.moodTone = tone;
+			const chip = document.createElement("span");
+			chip.className = "book-mood";
+			chip.textContent = label;
+			meta.querySelector(".book-mood")?.remove();
+			meta.querySelector(".tk-nick")?.after(chip);
+			first.nextSibling.remove();
+			first.remove();
+		}
+		function setThread(card: HTMLElement, expanded: boolean) {
+			card.toggleAttribute("data-expanded", expanded);
+			const button = card.querySelector<HTMLButtonElement>(":scope > .tk-main > .cloud-view-thread");
+			if (!button) return;
+			const count = card.querySelector(":scope > .tk-main > .tk-row .tk-action-link:last-child .tk-action-count")?.textContent?.trim() || card.querySelectorAll(".tk-replies .tk-comment").length;
+			button.hidden = !Number(count);
+			button.setAttribute("aria-expanded", String(expanded));
+			const label = expanded ? "收起回复" : count + " 条回复";
+			if (button.textContent !== label) button.textContent = label;
+		}
+		const lucky = page.querySelector<HTMLButtonElement>(".book-lucky")!;
+		let previous: HTMLElement | undefined;
+		lucky.addEventListener("click", () => {
+			const visible = [...wall.querySelectorAll<HTMLElement>(":scope > .tk-comment:not([hidden])")];
+			const choices = visible.length > 1 ? visible.filter(card => card !== previous) : visible;
+			const card = choices[Math.floor(Math.random() * choices.length)];
+			if (!card) return;
+			previous = card;
+			setThread(card, true);
+			card.tabIndex = -1;
+			card.focus({preventScroll:true});
+			card.scrollIntoView({block:"center", behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+		}, { signal:controller.signal });
+		const syncCards = () => {
+			const cards = [...wall.querySelectorAll<HTMLElement>(":scope > .tk-comment")];
+			const total = wall.querySelector<HTMLElement>(".tk-comments-count span")?.textContent?.trim() || String(cards.length);
+			page.querySelectorAll<HTMLElement>("[data-cloud-total]").forEach((node) => { if (node.textContent !== total) node.textContent = total; });
+			const query = wall.querySelector<HTMLInputElement>(".cloud-search input")?.value.trim().toLocaleLowerCase() ?? "";
+			cards.forEach((card) => {
+				decorateMood(card);
+				card.querySelectorAll<HTMLElement>(".tk-replies .tk-comment").forEach(decorateMood);
+				card.toggleAttribute("data-cloud-pinned", !!card.querySelector(":scope > .tk-main > .tk-row .tk-tag-red"));
+				const main = card.querySelector(":scope > .tk-main");
+				if (main && !main.querySelector(":scope > .cloud-view-thread")) {
+					const button = document.createElement("button");
+					button.type = "button";
+					button.className = "cloud-view-thread";
+					main.append(button);
+				}
+				setThread(card, card.hasAttribute("data-expanded"));
+				card.hidden = !!query && !card.textContent?.toLocaleLowerCase().includes(query);
+			});
+			const empty = wall.querySelector<HTMLElement>(".cloud-search-empty");
+			lucky.disabled = !cards.some(card => !card.hidden);
+			for (const content of wall.querySelectorAll<HTMLElement>(".tk-main > .tk-content")) {
+				const onlyStickers = content.querySelector("img.tk-owo-emotion") &&
+					!content.textContent?.replace(/\u2060/g, "").trim() &&
+					!content.querySelector("img:not(.tk-owo-emotion)");
+				content.classList.toggle("sticker-only", !!onlyStickers);
+			}
+			if (empty) empty.hidden = !query || cards.some((card) => !card.hidden);
+		};
+		page.addEventListener("click", (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const mood = target.closest<HTMLButtonElement>("[data-mood]");
+			if (mood) {
+				form.querySelectorAll("[data-mood]").forEach((button) => button.classList.toggle("is-selected", button === mood));
+				return;
+			}
+			const card = target.closest<HTMLElement>(".tk-comments-container > .tk-comment");
+			if (!card) return;
+			if (target.closest(".cloud-view-thread")) setThread(card, !card.hasAttribute("data-expanded"));
+			if (target.closest(".tk-action-link:last-child")) setThread(card, true);
+		}, { signal: controller.signal });
+		page.addEventListener("input", (event) => { if (event.target instanceof Element && event.target.matches(".cloud-search input")) syncCards(); }, { signal: controller.signal });
+		page.addEventListener("click", (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (target.closest("[data-cloud-preview-close]") || target === preview) { closePreview(); return; }
+			if (!target.closest(".tk-comments > .tk-submit .tk-preview")) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const nick = form.querySelector<HTMLInputElement>('input[name="nick"]')?.value.trim();
+			const mood = form.querySelector<HTMLElement>("[data-mood].is-selected")?.dataset.mood;
+			const message = form.querySelector<HTMLTextAreaElement>("textarea")?.value.trim();
+			const nameNode = preview?.querySelector<HTMLElement>("[data-cloud-preview-name]");
+			const moodNode = preview?.querySelector<HTMLElement>("[data-cloud-preview-mood]");
+			const bodyNode = preview?.querySelector<HTMLElement>("[data-cloud-preview-body]");
+			if (nameNode) nameNode.textContent = nick || "匿名来客";
+			if (moodNode) moodNode.textContent = mood || "☁ 软绵绵";
+			if (bodyNode) bodyNode.textContent = message || "……";
+			if (preview) preview.hidden = false;
+			document.body.classList.add("cloud-preview-active");
+		}, { capture: true, signal: controller.signal });
+		page.addEventListener("click", (event) => {
+			const target = event.target;
+			if (!(target instanceof Element) || !target.closest(".tk-comments > .tk-submit .tk-send")) return;
+			const textarea = form.querySelector<HTMLTextAreaElement>("textarea");
+			const mood = form.querySelector<HTMLElement>("[data-mood].is-selected")?.dataset.mood;
+			if (!textarea?.value.trim() || !mood) return;
+			const previousMood = textarea.dataset.cloudMood;
+			const message = previousMood && textarea.value.startsWith(`${previousMood}\n`) ? textarea.value.slice(previousMood.length + 1) : textarea.value;
+			textarea.value = `${mood}\n${message}`;
+			textarea.dataset.cloudMood = mood;
+			textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		}, { capture: true, signal: controller.signal });
+		document.addEventListener("keydown", (event) => { if (event.key === "Escape") { closePreview(); } }, { signal: controller.signal });
+		cloudObserver = new MutationObserver(syncCards);
+		cloudObserver.observe(wall, { childList: true, subtree: true, characterData: true });
+		syncCards();
+	};
+
+	const getClient = (): TwikooClient | undefined => {
+		const scopedWindow = window as unknown as { twikoo?: TwikooClient };
+		return scopedWindow.twikoo;
+	};
+
+	const getInitializer = () => {
+		const client = getClient();
+		if (typeof client === "function") return client;
+		return client?.init ?? client?.default;
+	};
+
+	const isTwikooStylesheet = (style: HTMLStyleElement) => {
+		const css = style.textContent ?? "";
+		return css.includes(".twikoo{") || css.includes(".twikoo ") || css.includes(".OwO");
+	};
+
+	const preserveTwikooStyles = () => {
+		const existingStyle = Array.from(document.head.querySelectorAll<HTMLStyleElement>("style[data-twikoo-style]")).find(isTwikooStylesheet)
+			?? Array.from(document.head.querySelectorAll<HTMLStyleElement>("style")).find(isTwikooStylesheet);
+		if (existingStyle) {
+			existingStyle.setAttribute("data-twikoo-style", "true");
+			window.__yynTwikooStyle = existingStyle.textContent ?? window.__yynTwikooStyle;
+			return;
+		}
+		if (window.__yynTwikooStyle) {
+			const style = document.createElement("style");
+			style.setAttribute("data-twikoo-style", "true");
+			style.textContent = window.__yynTwikooStyle;
+			document.head.append(style);
+		}
+	};
+
+	const loadTwikoo = () => {
+		preserveTwikooStyles();
+		if (getInitializer()) return Promise.resolve();
+		if (!twikooLoadPromise) {
+			twikooLoadPromise = new Promise<void>((resolve, reject) => {
+				const script = document.createElement("script");
+				script.src = document.querySelector<HTMLElement>("#twikoo")?.dataset.clientUrl ?? "";
+				if (!script.src) {
+					reject(new Error("Twikoo client URL is missing"));
+					return;
+				}
+				script.async = true;
+			script.onload = () => {
+				document.head.querySelectorAll<HTMLStyleElement>("style:not([data-twikoo-style])").forEach((style) => {
+					if (isTwikooStylesheet(style)) {
+						style.setAttribute("data-twikoo-style", "true");
+					}
+				});
+				preserveTwikooStyles();
+				resolve();
+			};
+				script.onerror = () => reject(new Error("Twikoo client failed to load"));
+				document.head.append(script);
+			});
+		}
+		return twikooLoadPromise;
+	};
+
+	const mountTwikoo = async () => {
+		const element = document.querySelector<HTMLElement>("#twikoo");
+		if (!element || element.dataset.loading === "true") return;
+		if (element.dataset.initialized === "true") {
+			preserveTwikooStyles();
+			return;
+		}
+		element.dataset.loading = "true";
+
+		try {
+			await loadTwikoo();
+			preserveTwikooStyles();
+			const ownerEnabled = element.dataset.ownerEnabled === "true";
+			ownerEmail = "";
+			element.style.setProperty("--owner-avatar-frame", `url("${element.dataset.ownerAvatarFrame || ""}")`);
+			element.style.setProperty("--owner-avatar-frame-scale", element.dataset.ownerAvatarFrameScale || "1");
+			element.style.setProperty("--owner-avatar-frame-x", element.dataset.ownerAvatarFrameX || "0%");
+			element.style.setProperty("--owner-avatar-frame-y", element.dataset.ownerAvatarFrameY || "0%");
+			if (ownerEnabled) {
+				ownerIdsPromise = import.meta.env.DEV && element.dataset.previewIds
+					? Promise.resolve(new Set<string>(JSON.parse(element.dataset.previewIds)))
+					: fetchOwnerIds();
+				const session = await fetch("/api/admin/session", { credentials: "same-origin" })
+					.then((response) => response.json() as Promise<{ authenticated?: boolean; user?: { email?: string } }>).catch(() => null);
+				if (session?.authenticated && session.user?.email) {
+					ownerEmail = session.user.email;
+					element.classList.add("is-owner");
+					element.style.setProperty("--owner-avatar", `url("${element.dataset.ownerAvatar}")`);
+					element.style.setProperty("--owner-avatar-frame", `url("${element.dataset.ownerAvatarFrame || ""}")`);
+					try {
+						const saved = JSON.parse(localStorage.getItem("twikoo") || "{}");
+						localStorage.setItem("twikoo", JSON.stringify({ ...saved, nick: element.dataset.ownerName, mail: ownerEmail }));
+					} catch { /* Storage may be disabled. */ }
+				}
+			}
+			const initialize = getInitializer();
+			if (typeof initialize !== "function") {
+				const exports = Object.keys(getClient() ?? {}).join(", ") || "none";
+				throw new Error(`Twikoo init export unavailable (exports: ${exports})`);
+			}
+			await initialize({
+				envId: element.dataset.envId ?? "",
+				el: "#twikoo",
+				lang: "zh-CN",
+				showAdminEntry: new URLSearchParams(window.location.search).get("admin") === "1",
+				onSubmit: async (comment) => {
+					if (!ownerEmail) return;
+					const response = await fetch(ownerEndpoint, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "issue" }) });
+					const data = await response.json() as { token?: string; email?: string; error?: string };
+					if (!response.ok || !data.token || !data.email) throw new Error(data.error || "站长身份认证失败。");
+					const marker = `${location.origin}/owner-proof/${data.token}`;
+					comment.nick = element.dataset.ownerName || "站长";
+					comment.mail = data.email;
+					comment.markdown += `\n\n[\u2060](${marker})`;
+					comment.comment += `<p><a href="${marker}">&#8288;</a></p>`;
+				},
+				onCommentLoaded: () => {
+					if (!ownerEnabled) return;
+					element.classList.add("owner-pending");
+					requestAnimationFrame(() => { void syncOwnerComments(element); });
+				},
+			});
+			element.dataset.initialized = "true";
+			enhanceCloudGuestbook(element);
+			if (ownerEnabled) void syncOwnerComments(element);
+		} catch (error) {
+			console.error("Twikoo initialization failed:", error);
+			const errorMessage = error instanceof Error ? error.message : String(error);
+			const message = document.createElement("p");
+			message.className = "guestbook-error";
+			message.setAttribute("role", "status");
+			message.textContent = `留言组件加载失败：${errorMessage}`;
+			element.replaceChildren(message);
+		} finally {
+			delete element.dataset.loading;
+		}
+	};
+
+	mountTwikoo();
+	document.addEventListener("swup:will-replace-content", () => {
+		cloudObserver?.disconnect();
+		cloudController?.abort();
+		document.body.classList.remove("cloud-preview-active");
+	});
+	document.addEventListener("swup:page:view", mountTwikoo);
+</script>
+
+<style>
+	.guestbook-panel {
+		width: 100%;
+		max-width: 68rem;
+		margin: 0 auto;
+		padding: 2rem clamp(0.25rem, 2vw, 1.5rem) 2.5rem;
+		color: var(--deep-text);
+	}
+
+	.twikoo-comments {
+		max-width: none;
+		padding: 1.5rem 0 0;
+	}
+
+	.twikoo-comments .guestbook-heading {
+		padding-bottom: 0.8rem;
+	}
+
+	.twikoo-comments .guestbook-heading h1 {
+		font-size: 1.35rem;
+	}
+
+	.twikoo-comments .twikoo-container {
+		margin-top: 1rem;
+	}
+
+	.guestbook-heading {
+		display: flex;
+		align-items: end;
+		justify-content: space-between;
+		gap: 1rem;
+		padding-bottom: 1rem;
+		border-bottom: 1px dashed color-mix(in srgb, var(--deep-text) 16%, transparent);
+	}
+
+	.guestbook-kicker {
+		color: color-mix(in srgb, var(--primary) 72%, var(--deep-text));
+		font-size: 0.68rem;
+		font-weight: 800;
+		letter-spacing: 0.13em;
+	}
+
+	.guestbook-heading h1 {
+		margin: 0.3rem 0 0;
+		font-size: 2rem;
+		font-weight: 850;
+	}
+
+	.guestbook-heading p {
+		margin: 0;
+		color: color-mix(in srgb, var(--deep-text) 52%, transparent);
+		font-size: 0.78rem;
+	}
+
+	.twikoo-container {
+		margin-top: 1.5rem;
+		padding: clamp(0.8rem, 2vw, 1.5rem);
+		border: 1px solid color-mix(in srgb, var(--deep-text) 10%, transparent);
+		border-radius: 1rem;
+		background: color-mix(in srgb, var(--card-bg) 55%, transparent);
+	}
+
+	/* Twikoo groups browser, operating system, and region into this metadata row. */
+	:global(#twikoo .tk-extras) {
+		display: none;
+	}
+
+	/* Keep the comment layout stable while Twikoo's injected stylesheet loads. */
+	:global(#twikoo .tk-avatar) {
+		position: relative;
+		width: 2.5rem;
+		height: 2.5rem;
+		flex: 0 0 2.5rem;
+		overflow: visible;
+		border-radius: 0.35rem;
+	}
+
+	:global(#twikoo .tk-avatar img),
+	:global(#twikoo .tk-avatar svg) {
+		width: 100%;
+		height: 100%;
+		max-width: 100%;
+		object-fit: cover;
+	}
+	:global(#twikoo .tk-avatar img) { border-radius: 0.35rem; }
+	:global(#twikoo .tk-comment[data-owner-verified="true"] > .tk-avatar::after),
+	:global(#twikoo.is-owner .tk-submit .tk-avatar::after) {
+		content: "";
+		position: absolute;
+		inset: -13%;
+		z-index: 2;
+		pointer-events: none;
+		background: var(--owner-avatar-frame) center / contain no-repeat;
+		transform: translate(var(--owner-avatar-frame-x, 0%), var(--owner-avatar-frame-y, 0%)) scale(var(--owner-avatar-frame-scale, 1));
+		transform-origin: center;
+	}
+
+	.guestbook-error {
+		margin: 0;
+		padding: 1rem;
+		border: 1px dashed color-mix(in srgb, var(--primary) 32%, transparent);
+		border-radius: 0.75rem;
+		color: color-mix(in srgb, var(--deep-text) 76%, transparent);
+		background: color-mix(in srgb, var(--primary) 5%, transparent);
+		font-size: 0.85rem;
+	}
+
+	@media (max-width: 767px) {
+		.guestbook-heading { align-items: flex-start; flex-direction: column; }
+		.guestbook-heading h1 { font-size: 1.75rem; }
+	}
+</style>

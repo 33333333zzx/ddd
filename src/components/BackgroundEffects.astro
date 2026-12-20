@@ -1,0 +1,197 @@
+---
+import { url } from "../utils/url-utils";
+---
+
+<ambient-sky class="ambient-background" aria-hidden="true">
+	<img class="ambient-sky-image" src={url("/images/demo-banner.png")} alt="" decoding="async" />
+	<div class="ambient-cloud-veil"></div>
+	<canvas data-ambient-canvas></canvas>
+</ambient-sky>
+
+<script>
+	type Particle = {
+		kind: "petal" | "sparkle";
+		x: number;
+		y: number;
+		size: number;
+		speed: number;
+		drift: number;
+		phase: number;
+		rotation: number;
+		rotationSpeed: number;
+		alpha: number;
+	};
+
+	class AmbientSky extends HTMLElement {
+		private canvas: HTMLCanvasElement | null = null;
+		private context: CanvasRenderingContext2D | null = null;
+		private controller: AbortController | null = null;
+		private particles: Particle[] = [];
+		private frame = 0;
+		private lastDraw = 0;
+		private lastTime = 0;
+		private width = 0;
+		private height = 0;
+		private reducedMotion = false;
+		private motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+		connectedCallback() {
+			if (this.controller) return;
+			this.canvas = this.querySelector("[data-ambient-canvas]");
+			this.context = this.canvas?.getContext("2d") ?? null;
+			if (!this.canvas || !this.context) return;
+			this.controller = new AbortController();
+			const signal = this.controller.signal;
+			this.reducedMotion = this.motionQuery.matches;
+			window.addEventListener("resize", this.resize, { passive: true, signal });
+			window.addEventListener("pagehide", this.stop, { signal });
+			window.addEventListener("pageshow", this.start, { signal });
+			document.addEventListener("visibilitychange", this.onVisibility, { signal });
+			document.addEventListener("astro:after-swap", this.start, { signal });
+			document.addEventListener("astro:page-load", this.start, { signal });
+			this.motionQuery.addEventListener("change", this.onMotionChange, { signal });
+			this.resize();
+			this.start();
+		}
+
+		disconnectedCallback() {
+			this.stop();
+			this.controller?.abort();
+			this.controller = null;
+		}
+
+		private random = (min: number, max: number) => min + Math.random() * (max - min);
+
+		private makeParticle = (initial = false): Particle => {
+			const kind = Math.random() < 0.68 ? "petal" : "sparkle";
+			return {
+				kind,
+				x: this.random(0, this.width),
+				y: initial ? this.random(0, this.height) : this.random(-40, -10),
+				size: kind === "petal" ? this.random(5, 10) : this.random(1.2, 2.8),
+				speed: kind === "petal" ? this.random(12, 26) : this.random(3, 8),
+				drift: this.random(7, 20),
+				phase: this.random(0, Math.PI * 2),
+				rotation: this.random(0, Math.PI * 2),
+				rotationSpeed: this.random(-0.65, 0.65),
+				alpha: kind === "petal" ? this.random(0.25, 0.5) : this.random(0.2, 0.55),
+			};
+		};
+
+		private resize = () => {
+			if (!this.canvas || !this.context) return;
+			this.width = window.innerWidth;
+			this.height = window.innerHeight;
+			const ratio = Math.min(window.devicePixelRatio || 1, 2);
+			this.canvas.width = Math.ceil(this.width * ratio);
+			this.canvas.height = Math.ceil(this.height * ratio);
+			this.context.setTransform(ratio, 0, 0, ratio, 0, 0);
+			const count = Math.min(30, Math.max(12, Math.floor(this.width * this.height / 75000)));
+			this.particles = Array.from({ length: count }, () => this.makeParticle(true));
+			this.lastTime = performance.now();
+			this.draw(this.lastTime);
+		};
+
+		private draw = (time: number) => {
+			const context = this.context;
+			if (!context) return;
+			context.clearRect(0, 0, this.width, this.height);
+			const elapsed = Math.min((time - this.lastTime) / 1000, 0.05);
+			this.lastTime = time;
+			const dark = document.documentElement.classList.contains("dark");
+			for (const particle of this.particles) {
+				particle.y += particle.speed * elapsed;
+				particle.x += Math.sin(time * 0.0008 + particle.phase) * particle.drift * elapsed;
+				particle.rotation += particle.rotationSpeed * elapsed;
+				if (particle.y > this.height + 15) Object.assign(particle, this.makeParticle());
+				context.save();
+				context.translate(particle.x, particle.y);
+				context.rotate(particle.rotation);
+				context.globalAlpha = particle.alpha * (particle.kind === "sparkle" ? 0.7 + Math.sin(time * 0.002 + particle.phase) * 0.3 : 1);
+				if (particle.kind === "petal") {
+					context.fillStyle = dark ? "#f4c3d8" : "#f2bfd3";
+					context.beginPath();
+					context.moveTo(0, -particle.size);
+					context.bezierCurveTo(particle.size, -particle.size * 0.7, particle.size, particle.size * 0.55, 0, particle.size);
+					context.bezierCurveTo(-particle.size * 0.65, particle.size * 0.5, -particle.size * 0.7, -particle.size * 0.5, 0, -particle.size);
+					context.fill();
+				} else {
+					context.fillStyle = "#fff";
+					context.beginPath();
+					context.moveTo(0, -particle.size * 2);
+					context.quadraticCurveTo(particle.size * 0.4, 0, particle.size * 2, 0);
+					context.quadraticCurveTo(particle.size * 0.4, 0, 0, particle.size * 2);
+					context.quadraticCurveTo(-particle.size * 0.4, 0, -particle.size * 2, 0);
+					context.quadraticCurveTo(-particle.size * 0.4, 0, 0, -particle.size * 2);
+					context.fill();
+				}
+				context.restore();
+			}
+		};
+
+		private tick = (time: number) => {
+			if (time - this.lastDraw >= 33) {
+				this.lastDraw = time;
+				this.draw(time);
+			}
+			this.frame = requestAnimationFrame(this.tick);
+		};
+
+		private stop = () => {
+			cancelAnimationFrame(this.frame);
+			this.frame = 0;
+		};
+
+		private start = () => {
+			this.stop();
+			if (this.reducedMotion || document.hidden || !this.isConnected || document.querySelector("about-terminal")) return;
+			this.lastTime = performance.now();
+			this.lastDraw = 0;
+			this.frame = requestAnimationFrame(this.tick);
+		};
+
+		private onVisibility = () => {
+			if (document.hidden) this.stop();
+			else this.start();
+		};
+
+		private onMotionChange = (event: MediaQueryListEvent) => {
+			this.reducedMotion = event.matches;
+			this.start();
+		};
+	}
+
+	if (!customElements.get("ambient-sky")) customElements.define("ambient-sky", AmbientSky);
+</script>
+
+<style is:global>
+	body { isolation: isolate; }
+	.ambient-background {
+		position: fixed;
+		inset: 0;
+		z-index: 0;
+		display: block;
+		overflow: hidden;
+		pointer-events: none;
+		background: #e7f5fd;
+	}
+	.ambient-sky-image { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+	.ambient-cloud-veil {
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(110deg, transparent 12%, #ffffff2b 45%, transparent 76%);
+		animation: ambient-cloud-drift 32s ease-in-out infinite alternate;
+	}
+	.ambient-background canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: .7; }
+	@keyframes ambient-cloud-drift {
+		from { transform: translate3d(-3%, 0, 0); opacity: .3; }
+		to { transform: translate3d(3%, 0, 0); opacity: .6; }
+	}
+	:root.dark .ambient-sky-image { filter: brightness(.4) saturate(.75); }
+	:root.dark .ambient-background { background: #172633; }
+	:root.dark .ambient-cloud-veil { opacity: .12; }
+	@media (prefers-reduced-motion: reduce) {
+		.ambient-cloud-veil { animation: none; }
+		.ambient-background canvas { display: none; }
+	}
+</style>
